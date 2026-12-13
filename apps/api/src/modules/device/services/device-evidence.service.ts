@@ -235,7 +235,8 @@ export class DeviceEvidenceService {
         ) ?? rows[0];
     const media = rows.find((row) => row.media)?.media ?? null;
     const endpoint = rows.find((row) => row.endpoint)?.endpoint;
-    const expiresAt = Math.max(
+    // The attempt is only as fresh as its oldest stage (paper P1).
+    const expiresAt = Math.min(
       ...records.map((record) => record.expiresAt?.getTime() ?? 0),
     );
     const observer = latest.observerDeviceId
@@ -244,12 +245,18 @@ export class DeviceEvidenceService {
           select: { id: true, name: true, deviceType: true },
         })
       : null;
-    const succeeded = outcome.result === 'SUCCEEDED';
-    // An NVR-mediated run always emits E5 and E6; if one has not reached the
-    // ledger (partial delivery), the attempt must not read as a success.
-    const complete =
-      endpoint?.access !== 'NVR_MEDIATED' ||
-      NVR_ATTEMPT_LEVELS.every((level) => rows.some((row) => row.level === level));
+    // An NVR-mediated run always emits E5 and E6, a direct run E4-E6; if one
+    // has not reached the ledger (partial delivery), the attempt must not read
+    // as a success.
+    const required =
+      endpoint?.access === 'NVR_MEDIATED' ? NVR_ATTEMPT_LEVELS : STREAM_ORDER;
+    const complete = required.every((level) =>
+      rows.some((row) => row.level === level),
+    );
+    // Success needs every stage to have succeeded, not merely none to have failed.
+    const succeeded = required.every((level) =>
+      rows.some((row) => row.level === level && row.result === 'SUCCEEDED'),
+    );
     return {
       deviceId,
       generatedAt,
