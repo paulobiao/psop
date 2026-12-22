@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   Min,
 } from 'class-validator';
 
@@ -46,6 +47,15 @@ export class CreateDeviceDto {
   @IsOptional()
   @IsUUID()
   gatewayDeviceId?: string | null;
+
+  @IsOptional()
+  @IsIn(['NONE', 'CLOSED_ECOSYSTEM'])
+  verificationCeiling?: 'NONE' | 'CLOSED_ECOSYSTEM';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(240)
+  ceilingReason?: string | null;
 
   @IsOptional()
   @IsString()

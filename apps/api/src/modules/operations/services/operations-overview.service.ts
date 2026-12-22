@@ -116,6 +116,10 @@ export class OperationsOverviewService {
               deviceType: device.deviceType,
               administrativeStatus:
                 device.status,
+              verificationCeiling:
+                device.verificationCeiling,
+              ceilingReason:
+                device.ceilingReason,
               siteId:
                 gatewaySnapshot.device.siteId,
               siteCode:
@@ -250,10 +254,21 @@ export class OperationsOverviewService {
         cameras: fleet.summary.total,
         gatewayManaged:
           gatewayManaged.length,
+        // A declared verification ceiling (closed ecosystem, no open
+        // protocol path) is disclosed separately and never counted as
+        // needing verification: demanding impossible evidence forever
+        // would train the operator to ignore the alert.
         unverifiedManaged: gatewayManaged.filter(
           (item) =>
             item.monitoring.individualVerification ===
-            'NOT_VERIFIED',
+              'NOT_VERIFIED' &&
+            item.device.verificationCeiling ===
+              'NONE',
+        ).length,
+        ceilingManaged: gatewayManaged.filter(
+          (item) =>
+            item.device.verificationCeiling !==
+            'NONE',
         ).length,
         online: fleet.summary.online,
         degraded: fleet.summary.degraded,

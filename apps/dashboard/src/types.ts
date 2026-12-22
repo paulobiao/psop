@@ -23,6 +23,7 @@ export interface OperationsSummary {
   cameras: number;
   gatewayManaged: number;
   unverifiedManaged: number;
+  ceilingManaged: number;
   collectionIssues: number;
   partialCollection: number;
   online: number;
@@ -95,6 +96,10 @@ export interface GatewayManagedDevice {
     externalId: string;
     deviceType: DeviceType;
     administrativeStatus: string;
+    verificationCeiling:
+      | "NONE"
+      | "CLOSED_ECOSYSTEM";
+    ceilingReason: string | null;
     siteId: string;
     siteCode: string;
     siteName: string;
@@ -321,6 +326,10 @@ export interface InventoryDevice {
   deviceType: DeviceType;
   monitoringMode: DeviceMonitoringMode;
   gatewayDeviceId: string | null;
+  verificationCeiling:
+    | "NONE"
+    | "CLOSED_ECOSYSTEM";
+  ceilingReason: string | null;
   manufacturer: string | null;
   model: string | null;
   firmwareVersion: string | null;
@@ -348,6 +357,10 @@ export interface CreateDeviceInput {
   deviceType: DeviceType;
   monitoringMode?: DeviceMonitoringMode;
   gatewayDeviceId?: string | null;
+  verificationCeiling?:
+    | "NONE"
+    | "CLOSED_ECOSYSTEM";
+  ceilingReason?: string | null;
   manufacturer?: string;
   model?: string;
   firmwareVersion?: string;

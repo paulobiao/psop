@@ -55,6 +55,16 @@ enum DeviceMonitoringMode {
   INVENTORY_ONLY
 }
 
+/// Declared ceiling on individual verification. CLOSED_ECOSYSTEM means the
+/// equipment exposes no open protocol path (no RTSP/ONVIF/web/SDK) and sits
+/// behind a closed station, so individual evidence cannot be collected.
+/// Such a device stays UNKNOWN with the reason shown; it is not counted as
+/// needing verification and never inherits a gateway state.
+enum DeviceVerificationCeiling {
+  NONE
+  CLOSED_ECOSYSTEM
+}
+
 enum EdgeAgentDeliveryState {
   DELIVERED
   BUFFERED
@@ -166,6 +176,8 @@ model Device {
   externalId                String                        @map("external_id")
   deviceType                DeviceType                    @map("device_type")
   monitoringMode            DeviceMonitoringMode          @default(DIRECT) @map("monitoring_mode")
+  verificationCeiling       DeviceVerificationCeiling     @default(NONE) @map("verification_ceiling")
+  ceilingReason             String?                       @map("ceiling_reason")
   gatewayDeviceId           String?                       @map("gateway_device_id") @db.Uuid
   gatewayDevice             Device?                       @relation("DeviceGateway", fields: [gatewayDeviceId], references: [id], onDelete: Restrict)
   managedDevices            Device[]                      @relation("DeviceGateway")
