@@ -247,7 +247,7 @@ export class DeviceService {
     };
   }
 
-  private async validateSite(
+  async validateSite(
     siteId: string,
     organizationId: string,
   ): Promise<void> {

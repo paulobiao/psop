@@ -696,3 +696,17 @@ export function retryNotificationDelivery(
     },
   );
 }
+
+export function discoverSpeco(input: {
+  siteId: string; serial: string; port: number; username: string; password: string;
+}) {
+  const url = new URL(apiBaseUrl, window.location.href);
+  if (!['localhost', '127.0.0.1'].includes(url.hostname) ||
+      !['3100', '5173'].includes(url.port) ||
+      !['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+    throw new Error('Open the local PSOP dashboard to use discovery.');
+  }
+  return requestJson<{ report: unknown; existing: boolean }>('/devices/discovery/speco', {
+    method: 'POST', body: JSON.stringify(input), redirect: 'error', cache: 'no-store',
+  }, undefined, false);
+}

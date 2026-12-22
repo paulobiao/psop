@@ -1,0 +1,25 @@
+.speco-discovery .speco-fields {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.speco-discovery button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px;
+  background: #073448;
+  color: #71e8f5;
+  border: 1px solid #18748d;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.speco-discovery button:disabled { opacity: .6; cursor: wait; }
+.speco-discovery [role="alert"] { color: #ffadb8; }
+.speco-discovery [aria-live] { border-top: 1px solid #27405c; padding-top: 8px; }
+.speco-discovery [aria-live] p { margin: 8px 0 14px; }
+.speco-discovery [role="status"] { color: #84e6f4; }

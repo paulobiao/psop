@@ -39,3 +39,11 @@ test('rejects malformed, ambiguous or unavailable reports', () => {
     { recorder: {} }, { channels: [sample.channels[0], sample.channels[0]] },
     { disks: null }, { observedAtEpoch: -1 }]) assert.throws(() => read(input));
 });
+
+import { verifiedPreview } from '../src/recorderReport.ts';
+test('discovery checks serial before filling and keeps credentials out', () => {
+  const report = verifiedPreview(sample, ' lab123 ');
+  assert.equal(report.channels.length, 2);
+  assert.ok(!JSON.stringify(report).includes('omit-me'));
+  assert.throws(() => verifiedPreview(sample, 'OTHER'));
+});

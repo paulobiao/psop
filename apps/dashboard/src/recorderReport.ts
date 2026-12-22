@@ -84,3 +84,9 @@ export function recorderDraft(report: Report, devices: InventoryDevice[]) {
   };
   return draft;
 }
+
+export function verifiedPreview(raw: unknown, expected: string) {
+  const report = parseReport(JSON.stringify(raw));
+  if (report.recorder.serial.toUpperCase() !== expected.trim().toUpperCase()) invalid();
+  return report;
+}

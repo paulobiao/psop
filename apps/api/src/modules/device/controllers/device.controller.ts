@@ -1,3 +1,5 @@
+import { ForbiddenException, Header, Req } from '@nestjs/common';
+import { previewSpeco, SpecoPreviewDto } from '../services/speco-preview.js';
 import {
   Body,
   Controller,
@@ -41,6 +43,26 @@ export class DeviceController {
     private readonly deviceAvailabilityService: DeviceAvailabilityService,
     private readonly deviceEvidenceService: DeviceEvidenceService,
   ) {}
+
+  @Roles('ADMIN')
+  @Post('discovery/speco')
+  @Header('Cache-Control', 'no-store')
+  async discoverSpeco(
+    @CurrentUser() user: AuthUser,
+    @Body() input: SpecoPreviewDto,
+    @Req() req: { socket: { remoteAddress?: string }; headers: Record<string, unknown> },
+  ) {
+    if (process.env.NODE_ENV === 'production' ||
+        !['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '') ||
+        req.headers.forwarded || req.headers['x-forwarded-for'] ||
+        !['http://127.0.0.1:5173', 'http://localhost:5173'].includes(String(req.headers.origin))) {
+      throw new ForbiddenException('Discovery requires the local lab dashboard.');
+    }
+    await this.deviceService.validateSite(input.siteId, user.organizationId);
+    const devices = await this.deviceService.findAll(user.organizationId);
+    return previewSpeco(input, devices.filter(d => d.siteId === input.siteId &&
+      d.deviceType === 'RECORDER' && d.monitoringMode === 'DIRECT').map(d => d.id));
+  }
 
   @Get()
   findAll(@CurrentUser() user: AuthUser) {

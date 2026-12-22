@@ -1,3 +1,4 @@
+import SpecoDiscovery from './SpecoDiscovery';
 import LiveRecorderInventory from './LiveRecorderInventory';
 import RecorderReview from './RecorderReview';
 import {
@@ -655,6 +656,18 @@ export default function InventoryPanel({
                   Create site
                 </button>
               </form>
+
+              <SpecoDiscovery
+                sites={sites}
+                devices={devices}
+                disabled={loading || submitting !== null}
+                initialSite={deviceForm.siteId}
+                onFill={draft => {
+                  setDeviceForm(draft);
+                  setError(null);
+                  setSuccess('Review the recorder details below and select Register device.');
+                }}
+              />
 
               <form
                 className="inventory-form"

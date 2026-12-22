@@ -46,17 +46,7 @@ export default function RecorderReview({ devices, disabled, onFill }: Props) {
       {error && <p role="alert">{error}</p>}
       {report && (
         <div aria-live="polite">
-          <p><strong>{report.name || 'Recorder'}</strong> · {report.observed.toLocaleString()}</p>
-          <p>{description(report.recorder)}</p>
-          <strong>Channels ({report.channels.length})</strong>
-          {report.channels.map(c => (
-            <p key={c.number}>CH {c.number} · {c.name} · {c.state} · {c.recording || 'Unknown'}
-              <br />{description(c)}</p>
-          ))}
-          <strong>Disks ({report.disks.length}) · {report.storage}</strong>
-          {report.disks.map((d, i) => (
-            <p key={i}>{description(d)}<br />{d.status || 'Unknown'} · Used {d.used}</p>
-          ))}
+          <ReportDetails report={report} />
           {draft ? (
             <>
               <p>Replaces the form below. Channels, disks and inferred brands stay in this preview.</p>
@@ -69,4 +59,21 @@ export default function RecorderReview({ devices, disabled, onFill }: Props) {
       )}
     </details>
   );
+}
+
+export function ReportDetails({ report }: { report: Report }) {
+  return <>
+          <p><strong>{report.name || 'Recorder'}</strong> · {report.observed.toLocaleString()}</p>
+          <p>{description(report.recorder)}</p>
+          <strong>Channels ({report.channels.length})</strong>
+          {report.channels.map(c => (
+            <p key={c.number}>CH {c.number} · {c.name} · {c.state} · {c.recording || 'Unknown'}
+              <br />{description(c)}</p>
+          ))}
+          <strong>{report.storage === 'UNKNOWN' ? 'Disk status unavailable' :
+            'Disks (' + report.disks.length + ') · ' + report.storage}</strong>
+          {report.disks.map((d, i) => (
+            <p key={i}>{description(d)}<br />{d.status || 'Unknown'} · Used {d.used}</p>
+          ))}
+  </>;
 }
