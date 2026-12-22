@@ -15,6 +15,7 @@ import ssl
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -67,6 +68,36 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def validate_api_url(api_url: str) -> str:
+    """Refuse to send the ingestion key over plain HTTP off-loopback.
+
+    HTTPS is always accepted; HTTP only for loopback (local lab). Any
+    other scheme or a missing host is a configuration error.
+    """
+    parsed = urllib.parse.urlparse(api_url)
+    host = (parsed.hostname or "").strip().lower()
+    if parsed.scheme not in {"http", "https"} or not host:
+        raise ValueError(
+            f"apiUrl must be an http(s) URL with a host: {api_url!r}"
+        )
+    if parsed.scheme == "http" and not _is_loopback_host(host):
+        raise ValueError(
+            "Refusing plain HTTP apiUrl for non-loopback host "
+            f"{host!r}: the ingestion key would travel in clear text. "
+            "Use https:// for any remote PSOP API."
+        )
+    return api_url.rstrip("/")
+
+
+def _is_loopback_host(host: str) -> bool:
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def load_config(path: Path) -> GatewayConfig:
     raw = json.loads(path.read_text())
     target = raw.get("target") or {}
@@ -112,7 +143,7 @@ def load_config(path: Path) -> GatewayConfig:
     if not spool.is_absolute():
         spool = (path.parent.parent.parent / spool).resolve()
     return GatewayConfig(
-        api_url=str(raw["apiUrl"]).rstrip("/"),
+        api_url=validate_api_url(str(raw["apiUrl"])),
         device_id=str(raw["deviceId"]),
         external_id=str(raw["externalId"]),
         interval_seconds=max(5, int(raw.get("intervalSeconds", 30))),
@@ -532,7 +563,7 @@ class PendingStore:
 
 class ApiClient:
     def __init__(self, api_url: str, device_id: str, device_key: str, timeout: float):
-        self.api_url = api_url.rstrip("/")
+        self.api_url = validate_api_url(api_url)
         self.device_id = device_id
         self.device_key = device_key
         self.timeout = timeout

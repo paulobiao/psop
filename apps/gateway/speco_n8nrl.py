@@ -6,6 +6,7 @@ import os
 import argparse
 import getpass
 import hashlib
+import ipaddress
 import html
 import http.cookiejar
 import json
@@ -14,6 +15,7 @@ import subprocess
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -870,6 +872,36 @@ def _load_speco_map(path: Path) -> dict[str, Any]:
     return payload
 
 
+def validate_api_url(api_url: str) -> str:
+    """Refuse to send the ingestion key over plain HTTP off-loopback.
+
+    HTTPS is always accepted; HTTP only for loopback (local lab). Any
+    other scheme or a missing host is a configuration error.
+    """
+    parsed = urllib.parse.urlparse(api_url)
+    host = (parsed.hostname or "").strip().lower()
+    if parsed.scheme not in {"http", "https"} or not host:
+        raise SpecoError(
+            f"apiUrl must be an http(s) URL with a host: {api_url!r}"
+        )
+    if parsed.scheme == "http" and not _is_loopback_host(host):
+        raise SpecoError(
+            "Refusing plain HTTP apiUrl for non-loopback host "
+            f"{host!r}: the ingestion key would travel in clear text. "
+            "Use https:// for any remote PSOP API."
+        )
+    return api_url.rstrip("/")
+
+
+def _is_loopback_host(host: str) -> bool:
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class PsopRecorderApiClient:
     def __init__(
         self,
@@ -878,7 +910,7 @@ class PsopRecorderApiClient:
         recorder_device_key: str,
         timeout: float,
     ):
-        self.api_url = api_url.rstrip("/")
+        self.api_url = validate_api_url(api_url)
         self.recorder_device_id = recorder_device_id
         self.recorder_device_key = recorder_device_key
         self.timeout = timeout

@@ -29,12 +29,25 @@ import type {
   RefreshJwtPayload,
   SessionContext,
 } from '../auth.types.js';
+import {
+  RateLimiter,
+  tooManyAttempts,
+} from '../../../common/rate-limiter.js';
 import type { LoginDto } from '../dto/login.dto.js';
 import { AuthRepository } from '../repositories/auth.repository.js';
 import { TotpService } from './totp.service.js';
 
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+// Failed logins per IP+account / per account inside the window.
+const LOGIN_MAX_FAILURES_PER_IP_ACCOUNT = 10;
+const LOGIN_MAX_FAILURES_PER_ACCOUNT = 30;
+// Failed MFA codes per challenge before the challenge is invalidated.
+const MFA_MAX_FAILURES_PER_CHALLENGE = 5;
+
 @Injectable()
 export class AuthService {
+  private readonly loginFailures = new RateLimiter();
+  private readonly mfaFailures = new Map<string, number>();
   constructor(
     private readonly authRepository:
       AuthRepository,
@@ -53,6 +66,22 @@ export class AuthService {
     const email =
       data.email.trim().toLowerCase();
 
+    const ipAccountKey =
+      `login:${context.ipAddress ?? 'unknown'}:${email}`;
+    const accountKey = `login:${email}`;
+    if (
+      this.loginFailures.isBlocked(
+        ipAccountKey,
+        LOGIN_MAX_FAILURES_PER_IP_ACCOUNT,
+      ) ||
+      this.loginFailures.isBlocked(
+        accountKey,
+        LOGIN_MAX_FAILURES_PER_ACCOUNT,
+      )
+    ) {
+      throw tooManyAttempts();
+    }
+
     const user =
       await this.authRepository
         .findActiveByEmail(email);
@@ -64,10 +93,20 @@ export class AuthService {
         user.passwordHash,
       ))
     ) {
+      this.loginFailures.hit(
+        ipAccountKey,
+        LOGIN_WINDOW_MS,
+      );
+      this.loginFailures.hit(
+        accountKey,
+        LOGIN_WINDOW_MS,
+      );
       throw new UnauthorizedException(
         'Invalid email or password',
       );
     }
+
+    this.loginFailures.reset(ipAccountKey);
 
     if (user.mustChangePassword) {
       return this.createChallenge(
@@ -186,10 +225,38 @@ export class AuthService {
         true,
       ))
     ) {
+      const failures =
+        (this.mfaFailures.get(
+          result.challengeId,
+        ) ?? 0) + 1;
+      if (
+        failures >=
+        MFA_MAX_FAILURES_PER_CHALLENGE
+      ) {
+        // Burn the challenge: a fresh login is required. The counter is
+        // per-process, like the login limiter; the challenge itself is
+        // short-lived (minutes), which bounds the exposure.
+        this.mfaFailures.delete(
+          result.challengeId,
+        );
+        await this.authRepository
+          .consumeChallenge(
+            result.challengeId,
+            result.user.id,
+            'MFA',
+          );
+        throw tooManyAttempts();
+      }
+      this.mfaFailures.set(
+        result.challengeId,
+        failures,
+      );
       throw new UnauthorizedException(
         'Invalid authentication code',
       );
     }
+
+    this.mfaFailures.delete(result.challengeId);
 
     const consumed =
       await this.authRepository

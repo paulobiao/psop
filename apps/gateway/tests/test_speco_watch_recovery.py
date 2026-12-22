@@ -100,7 +100,7 @@ class FakeClient:
 
 class CapturingApi(PsopRecorderApiClient):
     def __init__(self):
-        super().__init__("http://api.local", "rec-1", "key-1", 5.0)
+        super().__init__("https://api.local", "rec-1", "key-1", 5.0)
         self.posts: list[tuple[str, dict]] = []
 
     def _post(self, path: str, payload: dict) -> dict:

@@ -12,7 +12,7 @@ from speco_n8nrl import PsopRecorderApiClient
 
 class CapturingClient(PsopRecorderApiClient):
     def __init__(self):
-        super().__init__("http://api.local", "rec-1", "key-1", 5.0)
+        super().__init__("https://api.local", "rec-1", "key-1", 5.0)
         self.captured: dict = {}
 
     def _post(self, path, payload):

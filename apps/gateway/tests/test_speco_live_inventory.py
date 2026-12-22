@@ -50,7 +50,7 @@ class InventoryTests(unittest.TestCase):
     def test_recorder_only_cli(self):
         config = dict(PSOP_SPECO_HOST='test.invalid', PSOP_SPECO_USERNAME='test',
                       PSOP_SPECO_PASSWORD='dummy', PSOP_SPECO_RECORDER_DEVICE_ID='rec-1',
-                      PSOP_API_URL='http://test.invalid', PSOP_SPECO_RECORDER_DEVICE_KEY='dummy')
+                      PSOP_API_URL='https://test.invalid', PSOP_SPECO_RECORDER_DEVICE_KEY='dummy')
         api = CapturingApi()
         with patch.object(adapter, '_load_simple_env', return_value=config), \
              patch.dict('os.environ', PSOP_SPECO_PASSWORD='dummy'), \

@@ -3,6 +3,7 @@ import { validateStreamEvidence } from '../domain/stream-evidence.js';
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -25,6 +26,10 @@ import { RecorderObservationService } from './recorder-observation.service.js';
 
 @Injectable()
 export class DeviceTelemetryIngestionService {
+  private readonly logger = new Logger(
+    DeviceTelemetryIngestionService.name,
+  );
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly deviceRepository: DeviceRepository,
@@ -168,6 +173,34 @@ export class DeviceTelemetryIngestionService {
       !verifyDeviceIngestionKey(deviceKey, device.ingestionCredential.keyHash)
     ) {
       throw new UnauthorizedException('Invalid device credentials');
+    }
+
+    // Anti-replay, mirroring recorder observations: a snapshot at or
+    // before the current observedAt must not regress device state. The
+    // payload is ignored idempotently (a gateway retrying its pending
+    // queue gets the current state back, not an error loop), and no
+    // evidence/delivery record is written for the stale copy; the
+    // original record is already in the ledger under its sourceEventKey.
+    const currentSnapshot =
+      await this.prisma.deviceTelemetrySnapshot.findUnique({
+        where: { deviceId: device.id },
+        select: { observedAt: true },
+      });
+
+    if (
+      currentSnapshot &&
+      input.timestamp * 1000 <=
+        currentSnapshot.observedAt.getTime()
+    ) {
+      this.logger.warn(
+        `Ignored stale telemetry replay for device ${device.id}: ` +
+          `timestamp ${input.timestamp} <= current observedAt ` +
+          `${currentSnapshot.observedAt.toISOString()}`,
+      );
+      return this.telemetry.findByDeviceId(
+        device.id,
+        device.site.organizationId,
+      );
     }
 
     await this.localTelemetry.upsertSnapshot(device.id, input);

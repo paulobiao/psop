@@ -55,7 +55,7 @@ class DeliveryRecoveryTests(unittest.TestCase):
                     original = copy.deepcopy(results)
                     collect = Mock(side_effect=results)
                     recorder = Mock()
-                    api = speco.PsopRecorderApiClient('http://api.invalid', 'recorder', SECRET, 0.5)
+                    api = speco.PsopRecorderApiClient('https://api.invalid', 'recorder', SECRET, 0.5)
                     sleeps, logs, payloads = [], [], []
                     calls = 0
 
@@ -111,7 +111,7 @@ class DeliveryRecoveryTests(unittest.TestCase):
         self.assertEqual(sum('DELIVERY_ERROR' in line for line in logs), 3)
 
     def test_one_shot_still_fails(self):
-        api = speco.PsopRecorderApiClient('http://api.invalid', 'rec', SECRET, .5)
+        api = speco.PsopRecorderApiClient('https://api.invalid', 'rec', SECRET, .5)
         with patch.object(speco.urllib.request, 'urlopen', side_effect=TimeoutError(SECRET)):
             with self.assertRaises(speco.SpecoError) as caught:
                 speco.run_psop_once(collection(), api, MAPPING_WITH_CHILD)
@@ -159,7 +159,7 @@ def worker():
                          sleep_fn=lambda seconds: sys.stdin.readline(),
                          log_fn=lambda line: print(line, flush=True))
     env = {'PSOP_SPECO_HOST': 'fake', 'PSOP_SPECO_USERNAME': 'fake',
-           'PSOP_API_URL': 'http://api.invalid', 'PSOP_SPECO_RECORDER_DEVICE_KEY': SECRET}
+           'PSOP_API_URL': 'https://api.invalid', 'PSOP_SPECO_RECORDER_DEVICE_KEY': SECRET}
     with patch.object(sys, 'argv', ['speco_n8nrl.py', '--watch']), \
          patch.dict(os.environ, {'PSOP_SPECO_PASSWORD': SECRET}), \
          patch.object(speco, '_load_simple_env', return_value=env), \
