@@ -328,6 +328,7 @@ export default function InventoryEditPanel({
                     setDeviceForm((current) => ({
                       ...current,
                       siteId: event.target.value,
+                      gatewayDeviceId: null,
                     }))
                   }
                 >

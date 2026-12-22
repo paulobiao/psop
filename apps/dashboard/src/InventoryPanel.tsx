@@ -1,3 +1,4 @@
+import RecorderReview from './RecorderReview';
 import {
   Boxes,
   Building2,
@@ -240,6 +241,7 @@ export default function InventoryPanel({
       setDeviceForm((current) => ({
         ...current,
         siteId: site.id,
+        gatewayDeviceId: null,
       }));
 
       setSuccess(`Site ${site.name} created.`);
@@ -657,9 +659,9 @@ export default function InventoryPanel({
                 <div className="inventory-form__heading">
                   <CirclePlus size={19} />
                   <div>
-                    <strong>Add equipment</strong>
+                    <strong>Add device</strong>
                     <small>
-                      Register a camera, DVR or device.
+                      Manually register a device. Identity is operator-declared.
                     </small>
                   </div>
                 </div>
@@ -673,6 +675,7 @@ export default function InventoryPanel({
                       setDeviceForm((current) => ({
                         ...current,
                         siteId: event.target.value,
+                        gatewayDeviceId: null,
                       }))
                     }
                   >
@@ -689,6 +692,19 @@ export default function InventoryPanel({
                     ))}
                   </select>
                 </label>
+
+                {deviceForm.siteId && (
+                  <RecorderReview
+                    key={deviceForm.siteId}
+                    devices={devices}
+                    disabled={loading || submitting !== null}
+                    onFill={(draft) => {
+                      setDeviceForm({ ...draft, siteId: deviceForm.siteId });
+                      setSuccess(null);
+                      setError(null);
+                    }}
+                  />
+                )}
 
                 <div className="inventory-form__row">
                   <label>
@@ -917,7 +933,7 @@ export default function InventoryPanel({
                   ) : (
                     <Boxes size={17} />
                   )}
-                  Create equipment
+                  Register device
                 </button>
               </form>
             </aside>

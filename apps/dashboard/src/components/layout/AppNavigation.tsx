@@ -96,7 +96,7 @@ export default function AppNavigation({
   ];
   const assets: NavigationItem[] = [
     { label: 'Sites', icon: <Building2 size={18} />, action: actions.sites },
-    { label: 'Inventory', icon: <Boxes size={18} />, action: actions.inventory },
+    { label: 'Asset Management', icon: <Boxes size={18} />, action: actions.inventory },
   ];
   const administration: NavigationItem[] = [
     { label: 'Users', icon: <Users size={18} />, action: actions.users },
