@@ -100,7 +100,8 @@ class WatchStartsWhileRecorderUnreachableTests(unittest.TestCase):
 
         self.assertEqual(rc, 0)
         # zero telemetry: no recorder heartbeat, no child observations
-        self.assertEqual(api.posts, [])
+        # only the explicit `unreachable` report, never a heartbeat
+        self.assertEqual([x for _, x in api.posts if x.get("status") != "unreachable"], [])
         # watcher stayed operational: it slept between ticks and kept going
         self.assertEqual(sleeps, [30.0])
         # 1 startup login + exactly one controlled re-auth per unreachable
@@ -131,7 +132,8 @@ class WatchStartsWhileRecorderUnreachableTests(unittest.TestCase):
         rc = _loop(client, api, collect_fn, sleeps=sleeps, max_ticks=5)
 
         self.assertEqual(rc, 0)
-        self.assertEqual(api.posts, [])
+        # only the explicit `unreachable` report, never a heartbeat
+        self.assertEqual([x for _, x in api.posts if x.get("status") != "unreachable"], [])
         self.assertEqual(sleeps, [30.0, 30.0, 30.0, 30.0])
         self.assertEqual(client.login_calls, 5)
 

@@ -599,7 +599,7 @@ export class DeviceConnectivityEventsService {
 
   /**
    * Anti-flapping applies ONLY to a direct device going OFFLINE because its
-   * heartbeat is overdue. Recorder-verified / authoritative reported OFFLINE
+   * heartbeat is overdue or its collector cannot reach it. Recorder-verified / authoritative reported OFFLINE
    * keeps its immediate response — the recorder is an authoritative source.
    */
   private isDebouncedOfflineTransition(
@@ -624,7 +624,8 @@ export class DeviceConnectivityEventsService {
     const reasons = snapshot.connectivity.reasons;
 
     return (
-      reasons.includes('HEARTBEAT_OVERDUE') &&
+      (reasons.includes('HEARTBEAT_OVERDUE') ||
+        reasons.includes('RECORDER_UNREACHABLE')) &&
       !reasons.includes('REPORTED_OFFLINE') &&
       !reasons.includes('RECORDER_VERIFIED_OFFLINE')
     );

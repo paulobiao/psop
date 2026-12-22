@@ -5,7 +5,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 
@@ -49,6 +49,10 @@ class DeviceEnrichmentResult:
     source: str | None = None
     error_code: str | None = None
 
+    serial: str | None = field(default=None, repr=False)
+    mac: str | None = field(default=None, repr=False)
+    maker: str | None = None
+
     def public_dict(self) -> dict[str, object]:
         result: dict[str, object] = {
             "provider": self.provider,
@@ -80,6 +84,11 @@ def _xml_value(root: ET.Element, local_name: str) -> str | None:
     return None
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 def _digest_fetch(
     url: str,
     credential: DeviceCredential,
@@ -105,6 +114,7 @@ def _digest_fetch(
     )
 
     opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), _NoRedirect(),
         urllib.request.HTTPDigestAuthHandler(manager)
     )
 
@@ -121,7 +131,7 @@ def _digest_fetch(
         request,
         timeout=max(0.5, timeout),
     ) as response:
-        return response.read()
+        return response.read(262144)
 
 
 class HikvisionIsapiProvider:
@@ -247,6 +257,9 @@ class HikvisionIsapiProvider:
             provider=self.name,
             status="ENRICHED",
             capabilities=tuple(capabilities),
+            serial=_xml_value(root, 'serialNumber'),
+            mac=_xml_value(root, 'macAddress'),
+            maker=_xml_value(root, 'manufacturer'),
             model=model,
             firmware=firmware,
             hardware_version=hardware_version,

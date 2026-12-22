@@ -112,7 +112,18 @@ class CapturingApi(PsopRecorderApiClient):
         return [
             payload
             for path, payload in self.posts
-            if path == "/telemetry/ingest"
+            if path == "/telemetry/ingest" and payload["status"] != "unreachable"
+        ]
+
+    @property
+    def online_posts(self) -> list[dict]:
+        return [p for p in self.recorder_posts if p["status"] == "online"]
+
+    @property
+    def unreachable_posts(self) -> list[dict]:
+        return [
+            payload for path, payload in self.posts
+            if path == "/telemetry/ingest" and payload["status"] == "unreachable"
         ]
 
     @property
@@ -147,9 +158,9 @@ def _tick(client, api, mapping, collect_fn):
 
 
 class RunPsopOnceUnreachableTests(unittest.TestCase):
-    def test_run_psop_once_skips_all_delivery_when_unreachable(self):
-        """Test 4: recorderReachable=False -> send_recorder NAO chamado,
-        0 child observations, SKIPPED_RECORDER_UNREACHABLE."""
+    def test_run_psop_once_reports_unreachable_only(self):
+        """Test 4: recorderReachable=False -> um unico report `unreachable`
+        (nunca `online`), 0 child observations, SKIPPED_RECORDER_UNREACHABLE."""
         api = CapturingApi()
 
         delivery = run_psop_once(
@@ -158,7 +169,13 @@ class RunPsopOnceUnreachableTests(unittest.TestCase):
             MAPPING_WITH_CHILD,
         )
 
-        self.assertEqual(api.posts, [])
+        self.assertEqual(api.online_posts, [])
+        self.assertEqual(
+            [(p["timestamp"], p["collectionState"]) for p in api.unreachable_posts],
+            [(1000, "FAILED")],
+        )
+        self.assertTrue(api.unreachable_posts[0]["details"]["reportsUnreachable"])
+        self.assertTrue(delivery["unreachableReported"])
         self.assertFalse(delivery["recorderDelivered"])
         self.assertEqual(
             delivery["childDelivery"], "SKIPPED_RECORDER_UNREACHABLE"
@@ -173,7 +190,8 @@ class RunPsopOnceUnreachableTests(unittest.TestCase):
         with self.assertRaises(SpecoError):
             api.send_recorder({"recorderReachable": False})
 
-        self.assertEqual(api.posts, [])
+        # only the explicit `unreachable` report, never a heartbeat
+        self.assertEqual([x for _, x in api.posts if x.get("status") != "unreachable"], [])
 
     def test_reachable_partial_collection_still_delivers_online_heartbeat(self):
         """Test 11 (regressao): recorder alcancavel + falha de enrichment
@@ -240,9 +258,8 @@ class WatchTickOrderingTests(unittest.TestCase):
             _, delivery = _tick(client, api, MAPPING_EMPTY, collect_fn)
             deliveries.append(delivery)
 
-        self.assertEqual(len(api.recorder_posts), 1)
         self.assertEqual(
-            [p["timestamp"] for p in api.recorder_posts], [1000]
+            [p["timestamp"] for p in api.online_posts], [1000]
         )
         self.assertEqual(len(api.observation_posts), 0)
 
@@ -279,7 +296,10 @@ class WatchTickOrderingTests(unittest.TestCase):
         self.assertFalse(results[1]["recorderReachable"])
         self.assertFalse(results[2]["recorderReachable"])
         self.assertEqual(
-            [p["timestamp"] for p in api.recorder_posts], [1000]
+            [p["timestamp"] for p in api.online_posts], [1000]
+        )
+        self.assertEqual(
+            [p["timestamp"] for p in api.unreachable_posts], [1030, 1060]
         )
 
     def test_unreachable_tick_sends_no_child_observations(self):
@@ -320,7 +340,7 @@ class WatchTickRecoveryTests(unittest.TestCase):
         r1, d1 = _tick(client, api, MAPPING_EMPTY, collect_fn)
         self.assertFalse(r1["recorderReachable"])
         self.assertEqual(d1["reauth"], "RELOGIN_UNREACHABLE")
-        self.assertEqual(len(api.recorder_posts), 0)
+        self.assertEqual(len(api.online_posts), 0)
 
         client.login_mode = "ok"  # NVR back online
 
@@ -351,7 +371,7 @@ class WatchTickRecoveryTests(unittest.TestCase):
             _, delivery = _tick(client, api, MAPPING_EMPTY, collect_fn)
             self.assertEqual(delivery["reauth"], "RELOGIN_AUTH_FAILED")
 
-        self.assertEqual(len(api.recorder_posts), 0)
+        self.assertEqual(len(api.online_posts), 0)
         self.assertEqual(len(api.observation_posts), 0)
         self.assertEqual(client.login_calls, 2)
 

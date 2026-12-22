@@ -24,6 +24,8 @@ const STREAM_ORDER: string[] = [
   'E6_FRAMES_RECEIVED',
 ];
 
+const EVIDENCE_TTL_MS = 2 * 60 * 1000;
+
 @Injectable()
 export class DeviceEvidenceService {
   constructor(
@@ -60,22 +62,23 @@ export class DeviceEvidenceService {
     });
   }
 
-  recordDirectTelemetry(
+  async recordDirectTelemetry(
     device: { id: string; deviceType: string },
     input: IngestDeviceTelemetryDto,
   ) {
     const observedAt = new Date(input.timestamp * 1000);
     const expiresAt = new Date(
-      observedAt.getTime() + 2 * 60 * 1000,
+      observedAt.getTime() + EVIDENCE_TTL_MS,
     );
-
+    const unreachable = input.status?.trim().toLowerCase() === 'unreachable';
     return this.prisma.evidenceRecord.createMany({
       data: [{
         deviceId: device.id,
         kind: 'OBSERVATION',
         source: this.directSource(device.deviceType),
         confidence: 'OBSERVED',
-        level: 'E1_ENDPOINT_REACHABLE',
+        // A collector reporting it could not reach the device attains nothing.
+        level: unreachable ? 'E0_UNKNOWN' : 'E1_ENDPOINT_REACHABLE',
         subject: 'device.telemetry',
         observedAt,
         expiresAt,
@@ -108,13 +111,13 @@ export class DeviceEvidenceService {
     return 'DEVICE';
   }
 
-  recordRecorderObservations(
+  async recordRecorderObservations(
     recorderDeviceId: string,
     timestamp: number,
     observations: RecorderObservedDeviceDto[],
   ) {
     const observedAt = new Date(timestamp * 1000);
-    const expiresAt = new Date(observedAt.getTime() + 2 * 60 * 1000);
+    const expiresAt = new Date(observedAt.getTime() + EVIDENCE_TTL_MS);
 
     return this.prisma.evidenceRecord.createMany({
       data: observations.map((observation) => ({
@@ -122,8 +125,9 @@ export class DeviceEvidenceService {
         observerDeviceId: recorderDeviceId,
         kind: 'OBSERVATION' as const,
         source: 'RECORDER' as const,
-        confidence: 'VERIFIED' as const,
-        level: 'E3_PROFILE_DISCOVERED' as const,
+        // A recorder report alone cannot verify playback or profile discovery.
+        confidence: 'OBSERVED' as const,
+        level: 'E0_UNKNOWN' as const,
         subject: 'recorder.channel',
         observedAt,
         expiresAt,
@@ -161,6 +165,12 @@ export class DeviceEvidenceService {
       count: records.length,
       evidence: records.map((record) => ({
         ...record,
+        // Retain the original ledger entry for audit while qualifying legacy claims.
+        ...(record.level === 'E7_RECORDING_PROVEN' &&
+        ['recorder.storage', 'recording.channel'].includes(record.subject)
+          ? { level: 'E0_UNKNOWN' as const, legacyLevel: record.level,
+              qualification: 'NO_CHANNEL_PLAYBACK_PROOF' }
+          : {}),
         freshness:
           record.expiresAt === null
             ? 'UNKNOWN'

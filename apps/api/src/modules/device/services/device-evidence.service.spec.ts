@@ -88,8 +88,8 @@ describe('DeviceEvidenceService', () => {
         deviceId: 'camera-1',
         observerDeviceId: 'recorder-1',
         source: 'RECORDER',
-        confidence: 'VERIFIED',
-        level: 'E3_PROFILE_DISCOVERED',
+        confidence: 'OBSERVED',
+        level: 'E0_UNKNOWN',
         subject: 'recorder.channel',
         sourceEventKey:
           'recorder:recorder-1:camera-1:1788537600',
@@ -180,7 +180,7 @@ describe('DeviceEvidenceService', () => {
        payload: { level: 'E6_FRAMES_RECEIVED', result: 'UNSUPPORTED' },
      });
    });
-   it('never promotes recorder frameRate to E6', async () => {
+   it('never promotes recorder-reported metrics to verified stream evidence', async () => {
      const { service, prisma } = createService();
      await service.recordRecorderObservations('recorder-1', 1788537600, [
        {
@@ -192,7 +192,7 @@ describe('DeviceEvidenceService', () => {
        },
      ]);
      expect(prisma.evidenceRecord.createMany.mock.calls[0][0].data).toEqual([
-       expect.objectContaining({ level: 'E3_PROFILE_DISCOVERED' }),
+       expect.objectContaining({ level: 'E0_UNKNOWN', confidence: 'OBSERVED' }),
      ]);
    });
    it('maps successful E6 to the existing ledger enum and derives stale at read time', async () => {

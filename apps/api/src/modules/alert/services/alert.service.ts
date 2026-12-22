@@ -232,6 +232,20 @@ export class AlertService {
       };
     }
 
+    if (reasons.includes('RECORDER_UNREACHABLE')) {
+      return {
+        title: `${deviceName} is offline`,
+        message: `The collector is running but cannot reach ${deviceName}.`,
+      };
+    }
+
+    if (reasons.includes('COLLECTOR_SILENT')) {
+      return {
+        title: `${deviceName} collector stopped`,
+        message: `The collector for ${deviceName} stopped reporting; the device state is unknown.`,
+      };
+    }
+
     if (reasons.includes('HEARTBEAT_OVERDUE')) {
       return {
         title: `${deviceName} is offline`,

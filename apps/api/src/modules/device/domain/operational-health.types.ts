@@ -42,6 +42,8 @@ export type ReasonCode =
   | 'STALE_OBSERVATION'
   | 'REPORTED_OFFLINE'
   | 'RECORDER_VERIFIED_OFFLINE'
+  | 'RECORDER_UNREACHABLE'
+  | 'COLLECTOR_SILENT'
   | 'UNRECOGNIZED_REPORTED_STATUS'
   // --- health ---
   | 'HIGH_TEMPERATURE'
@@ -117,6 +119,8 @@ const LINK_REASON_CODES = new Set<ReasonCode>([
   'STALE_OBSERVATION',
   'REPORTED_OFFLINE',
   'RECORDER_VERIFIED_OFFLINE',
+  'RECORDER_UNREACHABLE',
+  'COLLECTOR_SILENT',
 ]);
 
 export function isLinkReason(code: ReasonCode): boolean {

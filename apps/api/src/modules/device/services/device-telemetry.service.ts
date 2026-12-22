@@ -365,6 +365,9 @@ export class DeviceTelemetryService {
             this.toString(
               item?.observation_source,
             ) === 'RECORDER',
+          collectorReportsUnreachable:
+            !isRecorderObserved &&
+            this.toObject(item?.details)?.reportsUnreachable === true,
           isRecorderObserved,
           observerDeviceId:
             this.toString(item?.observer_device_id),

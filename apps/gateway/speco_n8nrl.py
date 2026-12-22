@@ -269,14 +269,51 @@ class SpecoNRLClient:
             raise SpecoError(f"{command} failed with errorCode={_text(root, 'errorCode')}")
         return root
 
+    guard_dir: Path | None = None
+
     def login(self, username: str, password: str) -> Session:
+        if self.guard_dir is None:
+            return self._login_once(username, password)
+        import fcntl
+        import hashlib
+        import math
+        key = hashlib.sha256(self.host.lower().encode()).hexdigest()
+        try:
+            self.guard_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            path = self.guard_dir / key
+            with path.open("a+") as state:
+                fcntl.flock(state, fcntl.LOCK_EX)
+                state.seek(0)
+                deadline = int(state.read() or "0")
+                left = math.ceil(deadline - time.time())
+                if left > 0:
+                    raise SpecoLoginError("Local cooldown active; no request sent",
+                                          locked=True, remaining_time_seconds=left)
+                try:
+                    return self._login_once(username, password)
+                except SpecoLoginError as error:
+                    seconds = error.remaining_time_seconds or 0
+                    if error.locked or seconds > 0:
+                        delay = seconds if seconds > 0 else 120
+                        state.seek(0)
+                        state.truncate()
+                        state.write(str(math.ceil(time.time() + delay)))
+                        state.flush()
+                        os.fsync(state.fileno())
+                    raise
+        except (OSError, ValueError) as exc:
+            raise SpecoLoginError("Local login guard unavailable") from exc
+
+    def _login_once(self, username: str, password: str) -> Session:
         if not username.strip():
             raise SpecoLoginError("Username is required")
         if len(password) > 16:
             raise SpecoLoginError("Password exceeds the 16-character limit enforced by this firmware")
         req_root = self._post("reqLogin", build_request())
         if _text(req_root, "status") != "success":
-            raise SpecoLoginError("reqLogin failed", error_code=_text(req_root, "errorCode"))
+            raise SpecoLoginError("reqLogin failed", error_code=_text(req_root, "errorCode"),
+                locked=_to_bool(_text(req_root, "locked")),
+                remaining_time_seconds=_to_int(_text(req_root, "ramainingTime") or _text(req_root, "remainingTime")))
         nonce = _text(req_root, "./content/nonce")
         session_id = _text(req_root, "./content/sessionId")
         if not nonce or not session_id:
@@ -298,7 +335,7 @@ class SpecoNRLClient:
                 "Speco rejected the login",
                 error_code=_text(login_root, "errorCode"),
                 remaining_attempts=_to_int(_text(login_root, "ramainingNumber")),
-                remaining_time_seconds=_to_int(_text(login_root, "ramainingTime")),
+                remaining_time_seconds=_to_int(_text(login_root, "ramainingTime") or _text(login_root, "remainingTime")),
                 locked=_to_bool(_text(login_root, "locked")),
             )
             self.session = None
@@ -311,6 +348,14 @@ class SpecoNRLClient:
                                security_version=_text(login_root, "./content/securityVer"))
         return self.session
 
+    local_inventory = False
+
+    def _identity(self, node):
+        if not self.local_inventory:
+            return {}
+        from asset_inventory import identity
+        return {k: v for k, v in identity(node).items() if v}
+
     def query_basic_cfg(self) -> dict[str, Any]:
         root = self._request("queryBasicCfg")
         content = root.find("./content")
@@ -319,6 +364,7 @@ class SpecoNRLClient:
             "model": _text(content, "model") or _text(content, "deviceModel") or _text(content, "devModel"),
             "hardwareVersion": _text(content, "hardwareVersion"),
             "firmware": _text(content, "softwareVersion"),
+            **self._identity(content),
             "apiVersion": _text(content, "apiVersion"),
             "onvifVersion": _text(content, "onvifVersion"),
             "onvifDeviceVersion": _text(content, "onvifDevVersion"),
@@ -353,6 +399,7 @@ class SpecoNRLClient:
             channel_id = item.attrib.get("id")
             model_element = item.find("productModel")
             devices.append({
+                **self._identity(item),
                 "channelId": channel_id,
                 "channelNumber": _to_int(_text(item, "chlNum")) or _channel_number(channel_id),
                 "name": _text(item, "name"), "ip": _text(item, "ip"),
@@ -415,11 +462,14 @@ class SpecoNRLClient:
 
     def query_storage(self) -> dict[str, Any]:
         root = self._request("queryStorageDevInfo")
+        if root.find("./content/diskList") is None:
+            return {"present": None, "state": "UNKNOWN", "disks": []}
         disks = []
         for item in root.findall("./content/diskList/item"):
             disks.append({
                 "id": item.attrib.get("id"), "slotIndex": _to_int(_text(item, "slotIndex")),
                 "interfaceType": _text(item, "diskInterfaceType"), "model": _text(item, "model"),
+                **self._identity(item),
                 "sizeRaw": _to_float(_text(item, "size")), "freeSpaceRaw": _to_float(_text(item, "freeSpace")),
             })
         if not disks:
@@ -429,7 +479,7 @@ class SpecoNRLClient:
             status_root = self._request("queryDiskStatus")
             for item in status_root.findall("./content/item"):
                 if item.attrib.get("id"):
-                    status_by_id[item.attrib["id"]] = {"status": _text(item, "diskStatus"), "encryptionStatus": _text(item, "diskEncryptStatus")}
+                    status_by_id[item.attrib["id"]] = {**self._identity(item), "status": _text(item, "diskStatus"), "encryptionStatus": _text(item, "diskEncryptStatus")}
         except SpecoError:
             pass
         for disk in disks:
@@ -922,6 +972,18 @@ class PsopRecorderApiClient:
         disks = storage.get("disks")
         disk_count = len(disks) if isinstance(disks, list) else None
 
+        def disk_sum(key: str) -> float | None:
+            values = [
+                disk.get(key) for disk in (disks or [])
+                if isinstance(disk, dict)
+            ]
+            if not values or not all(
+                isinstance(v, (int, float)) and not isinstance(v, bool)
+                for v in values
+            ):
+                return None
+            return float(sum(values))
+
         def first_text(*keys: str) -> str | None:
             for key in keys:
                 value = recorder.get(key)
@@ -933,6 +995,13 @@ class PsopRecorderApiClient:
             "storageState": storage.get("state"),
             "storagePresent": storage.get("present"),
             "diskCount": disk_count,
+            # Raw recorder units. A falling free space is the disk-write
+            # proof the API turns into E7_RECORDING_PROVEN.
+            "diskSizeRaw": disk_sum("sizeRaw"),
+            "diskFreeRaw": disk_sum("freeSpaceRaw"),
+            # This collector reports every cycle, including unreachable ones,
+            # so the API may read silence as "collector stopped".
+            "reportsUnreachable": True,
             "poeTotalPowerW": total_power,
             "poeRemainingPowerW": remaining_power,
             "poeUsedPowerW": used_power,
@@ -1031,11 +1100,7 @@ class PsopRecorderApiClient:
                 ),
             },
             "recording": {
-                "state": (
-                    "NOT_AVAILABLE_NO_STORAGE"
-                    if storage_state == "NOT_INSTALLED"
-                    else "UNKNOWN"
-                ),
+                "state": recorder_recording_state(storage_state, channels),
             },
         }
 
@@ -1064,6 +1129,24 @@ class PsopRecorderApiClient:
 
         return self._post("/telemetry/ingest", payload)
 
+    def send_recorder_unreachable(self, observed_at: int) -> dict[str, Any]:
+        """Collector is alive but could not reach the recorder this cycle.
+
+        Never `online`: the API reads `unreachable` from a live collector as a
+        confirmed OFFLINE, and the absence of any report as a stopped collector.
+        """
+        return self._post("/telemetry/ingest", {
+            "timestamp": int(observed_at),
+            "status": "unreachable",
+            "collectionState": "FAILED",
+            "collectionIssues": [{
+                "code": "COLLECTION_SOURCE_FAILED",
+                "source": "ADAPTER",
+                "detail": "recorder unreachable: no core source responded",
+            }],
+            "details": {"reportsUnreachable": True},
+        })
+
     def send_observations(
         self,
         timestamp: int,
@@ -1081,6 +1164,24 @@ class PsopRecorderApiClient:
                 "observations": observations,
             },
         )
+
+
+def recorder_recording_state(
+    storage_state: Any,
+    channels: list[dict[str, Any]],
+) -> str:
+    """Recorder-level recording state from the per-channel states."""
+    if storage_state == "NOT_INSTALLED":
+        return "NOT_AVAILABLE_NO_STORAGE"
+    states = [
+        c.get("recordingAvailability") for c in channels
+        if isinstance(c, dict)
+    ]
+    if "ABNORMAL" in states:
+        return "ABNORMAL"
+    if states and all(state == "AVAILABLE" for state in states):
+        return "AVAILABLE"
+    return "UNKNOWN"
 
 
 def build_psop_recorder_observations(
@@ -1301,13 +1402,14 @@ def run_psop_once(
     mapping: dict[str, Any],
 ) -> dict[str, Any]:
     if result.get("recorderReachable") is False:
-        # The collection never reached the recorder. Telemetry that old must
-        # not renew the heartbeat: send nothing and let the last real
-        # heartbeat age out. Health Engine V2 then concludes
-        # HEARTBEAT_OVERDUE -> linkState OFFLINE on its own. Children behind
-        # this recorder receive no assertion and age into UNKNOWN.
+        # The collection never reached the recorder. Report exactly that
+        # (status `unreachable`, never `online`), so the API can tell a dead
+        # recorder from a stopped collector. Children behind this recorder
+        # receive no assertion and age into UNKNOWN.
+        api.send_recorder_unreachable(int(result["observedAtEpoch"]))
         return {
             "recorderDelivered": False,
+            "unreachableReported": True,
             "childDelivery": "SKIPPED_RECORDER_UNREACHABLE",
             "observationsSent": 0,
             "unmappedChannels": [],
@@ -1375,6 +1477,34 @@ def _attempt_relogin(
     return "RELOGIN_OK"
 
 
+def _collect_inventory(client):
+    from asset_inventory import update_latest
+    previous = getattr(client, "local_inventory", False)
+    client.local_inventory = True
+    try:
+        data = client.collect()
+    finally:
+        client.local_inventory = previous
+    try:
+        captured = {}
+        path = update_latest(data, Path.home() / ".psop" / "inventory", captured=captured)
+        if path:
+            client.latest_inventory_path = path
+            from channel_registry import update, summary
+            state = update(captured, path.parent.parent / "registry",
+                           data.get("coreSourcesFailed", []))
+            client.registry_summary = summary(state)
+    except (OSError, ValueError, TypeError):
+        import sys
+        print("Local inventory update failed", file=sys.stderr)
+    # Remove private identity before enrichment and API delivery.
+    for item in [data.get("recorder"), *data.get("channels", []),
+                 *(data.get("storage") or {}).get("disks", [])]:
+        if isinstance(item, dict):
+            item.pop("serial", None)
+    return data
+
+
 def _collect_and_enrich(
     client: SpecoNRLClient,
     *,
@@ -1383,7 +1513,7 @@ def _collect_and_enrich(
     timeout: float,
 ) -> dict[str, Any]:
     return enrich_discovered_children(
-        client.collect(),
+        _collect_inventory(client),
         recorder_host=recorder_host,
         local_env=local_env,
         timeout=timeout,
@@ -1424,6 +1554,10 @@ def watch_tick(
         # its real heartbeat within the same tick. If it fails, we still send
         # nothing and try again on the next tick.
         reauth_outcome = _attempt_relogin(client, username, password)
+        if reauth_outcome == "RELOGIN_AUTH_FAILED":
+            return result, {"reauth": reauth_outcome, "observationsSent": 0,
+                            "childDelivery": "STOPPED_AUTH_FAILED",
+                            "recorderDelivered": False}
         if reauth_outcome == "RELOGIN_OK":
             result = collect_fn(
                 client,
@@ -1562,6 +1696,9 @@ def run_watch_loop(
                    if "error" in delivery else "")
             )
 
+            if reauth == "RELOGIN_AUTH_FAILED":
+                log_fn("Speco watch stopped after authentication rejection.")
+                return 5
             if max_ticks is not None and tick >= max_ticks:
                 break
             sleep_fn(interval)
@@ -1598,6 +1735,10 @@ def main() -> int:
     )
 
     mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--identity-check", action="store_true")
+    mode.add_argument("--camera-identity", action="store_true")
+    mode.add_argument("--inventory-watch", action="store_true")
+    mode.add_argument("--inventory", action="store_true")
     mode.add_argument("--diagnose", action="store_true")
     mode.add_argument("--once", action="store_true")
     mode.add_argument("--watch", action="store_true")
@@ -1636,6 +1777,7 @@ def main() -> int:
         timeout=max(0.5, args.timeout),
     )
 
+    client.guard_dir = Path.home() / ".psop" / "speco-cooldown"
     login_outcome = _startup_login(
         client, username, password, watch=args.watch
     )
@@ -1661,9 +1803,43 @@ def main() -> int:
             "--watch permanece ativo e vai reautenticar uma vez por ciclo."
         )
 
+    if args.identity_check or args.camera_identity:
+        from camera_identity import run
+        client.local_inventory = True
+        return run(client.collect(), client.host, client.port, args.camera_identity)
+
+    if args.inventory_watch:
+        from channel_history import History, display
+        history = History(Path.home() / ".psop" / "history")
+        print("History:", history.path, flush=True)
+        try:
+            while True:
+                client.latest_inventory_path = None
+                client.registry_summary = "Registry unavailable"
+                data = _collect_inventory(client)
+                data.setdefault("observedAtEpoch", int(time.time()))
+                display(history.record(data))
+                if not data.get("recorderReachable"):
+                    print("Collection unavailable; stopped without retry.")
+                    return 2
+                if not client.latest_inventory_path:
+                    return 3
+                print(client.registry_summary, flush=True)
+                print("Local inventory:", client.latest_inventory_path,
+                      "channels:", len(data.get("channels", [])),
+                      "storage:", (data.get("storage") or {}).get("state"), flush=True)
+                time.sleep(max(30, args.interval))
+        except KeyboardInterrupt:
+            return 0
+
+    if args.inventory:
+        from asset_inventory import save_inventory
+        client.local_inventory = True
+        return save_inventory(client.collect())
+
     if not args.watch:
         result = enrich_discovered_children(
-            client.collect(),
+            client.collect() if args.diagnose else _collect_inventory(client),
             recorder_host=args.host,
             local_env=local_env,
             timeout=max(0.5, args.timeout),

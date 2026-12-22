@@ -35,6 +35,12 @@ export interface DeviceHealthInput {
   reportedStatus: string | null;
   reportedOfflineIsAuthoritative?: boolean;
   staleTelemetryIsUnknown?: boolean;
+  /**
+   * The collector reports every cycle, including when it cannot reach the
+   * device (status `unreachable`). Then a fresh `unreachable` is a confirmed
+   * OFFLINE and silence means the collector itself stopped (UNKNOWN).
+   */
+  collectorReportsUnreachable?: boolean;
   temperatureC: number | null;
   storageUsedPct: number | null;
   nowSeconds?: number;
@@ -170,6 +176,21 @@ export class DeviceHealthService {
 
     // ---- stale / heartbeat overdue ------------------------------------
     if (ageSeconds > offlineAfterSeconds) {
+      if (input.collectorReportsUnreachable) {
+        return this.result(
+          {
+            linkState: 'UNKNOWN',
+            reasons: [this.reason('COLLECTOR_SILENT', { source: 'ADAPTER' })],
+            lastHeartbeatAt,
+            ageSeconds,
+            offlineAfterSeconds,
+          },
+          { state: 'UNKNOWN', reasons: [] },
+          collection,
+          capabilities,
+        );
+      }
+
       if (input.staleTelemetryIsUnknown) {
         return this.result(
           {
@@ -201,6 +222,25 @@ export class DeviceHealthService {
 
     const normalizedStatus =
       input.reportedStatus?.trim().toLowerCase() ?? null;
+
+    // ---- live collector could not reach the device -------------------
+    if (
+      normalizedStatus === 'unreachable' &&
+      input.collectorReportsUnreachable
+    ) {
+      return this.result(
+        {
+          linkState: 'OFFLINE',
+          reasons: [this.reason('RECORDER_UNREACHABLE', { source: 'ADAPTER' })],
+          lastHeartbeatAt,
+          ageSeconds,
+          offlineAfterSeconds,
+        },
+        { state: 'UNKNOWN', reasons: [] },
+        collection,
+        capabilities,
+      );
+    }
 
     // ---- authoritative reported offline ------------------------------
     if (
@@ -314,8 +354,10 @@ export class DeviceHealthService {
     // RECORDING_ABNORMAL is only meaningful once storage is physically
     // present. With no HDD the recorder legitimately reports abnormal
     // recording, so it must never degrade health here.
+    // A recorder-observed channel only reports ABNORMAL when its recorder has
+    // storage (no HDD maps to NOT_AVAILABLE_NO_STORAGE at the adapter).
     if (
-      capabilities.storage.present &&
+      (capabilities.storage.present || input.isRecorderObserved) &&
       capabilities.recording.state === 'ABNORMAL'
     ) {
       healthReasons.push(
