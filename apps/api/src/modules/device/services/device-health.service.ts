@@ -223,6 +223,23 @@ export class DeviceHealthService {
     const normalizedStatus =
       input.reportedStatus?.trim().toLowerCase() ?? null;
 
+    if (normalizedStatus === 'identity_unverified' || normalizedStatus === 'identity_mismatch') {
+      const code = normalizedStatus === 'identity_mismatch'
+        ? 'IDENTITY_MISMATCH' : 'IDENTITY_UNVERIFIED';
+      return this.result(
+        {
+          linkState: 'UNKNOWN',
+          reasons: [this.reason(code, { source: 'GATEWAY' })],
+          lastHeartbeatAt,
+          ageSeconds,
+          offlineAfterSeconds,
+        },
+        { state: 'UNKNOWN', reasons: [] },
+        collection,
+        capabilities,
+      );
+    }
+
     // ---- live collector could not reach the device -------------------
     if (
       normalizedStatus === 'unreachable' &&

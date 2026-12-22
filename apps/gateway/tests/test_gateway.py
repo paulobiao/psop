@@ -100,12 +100,16 @@ class Tests(unittest.TestCase):
             store = PendingStore(Path(directory) / "pending.db")
             store.save("d1", {"status":"online"})
             config = GatewayConfig("http://127.0.0.1/api/v1","d1","CAM-001",30,1,None,None,Path(directory)/"pending.db",(ProbeConfig("camera","tcp","127.0.0.1",9),))
-            gateway = EdgeGateway(config, None, store)
+            # Exercise delivery mode. A diagnostic session has no API client.
+            from unittest.mock import Mock
+            api = Mock()
+            gateway = EdgeGateway(config, api, store)
             failed = ProbeResult("camera","tcp","127.0.0.1",9,True,False,1,"refused")
             with patch("psop_gateway.run_probe", return_value=failed):
                 cycle = gateway.run_cycle()
             self.assertEqual(cycle["delivery"], "WITHHELD_TARGET_OFFLINE")
             self.assertIsNone(store.load("d1"))
+            api.send.assert_not_called()
 
     def test_api_failure_buffers(self):
         class Failing:

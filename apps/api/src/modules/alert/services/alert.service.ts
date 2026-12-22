@@ -239,6 +239,20 @@ export class AlertService {
       };
     }
 
+    if (reasons.includes('IDENTITY_MISMATCH')) {
+      return {
+        title: `${deviceName} identity mismatch`,
+        message: 'The responding MAC differs from the configured address. Check the device assignment.',
+      };
+    }
+
+    if (reasons.includes('IDENTITY_UNVERIFIED')) {
+      return {
+        title: `${deviceName} identity unverified`,
+        message: 'The IP responded, but the gateway could not verify the configured MAC address.',
+      };
+    }
+
     if (reasons.includes('COLLECTOR_SILENT')) {
       return {
         title: `${deviceName} collector stopped`,

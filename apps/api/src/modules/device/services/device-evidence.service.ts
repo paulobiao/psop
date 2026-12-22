@@ -70,15 +70,16 @@ export class DeviceEvidenceService {
     const expiresAt = new Date(
       observedAt.getTime() + EVIDENCE_TTL_MS,
     );
-    const unreachable = input.status?.trim().toLowerCase() === 'unreachable';
+    const unconfirmed = ['unreachable', 'identity_unverified', 'identity_mismatch']
+      .includes(input.status?.trim().toLowerCase() ?? '');
     return this.prisma.evidenceRecord.createMany({
       data: [{
         deviceId: device.id,
         kind: 'OBSERVATION',
         source: this.directSource(device.deviceType),
         confidence: 'OBSERVED',
-        // A collector reporting it could not reach the device attains nothing.
-        level: unreachable ? 'E0_UNKNOWN' : 'E1_ENDPOINT_REACHABLE',
+        // An unidentified responder does not establish device reachability.
+        level: unconfirmed ? 'E0_UNKNOWN' : 'E1_ENDPOINT_REACHABLE',
         subject: 'device.telemetry',
         observedAt,
         expiresAt,

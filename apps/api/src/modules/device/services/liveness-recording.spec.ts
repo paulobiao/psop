@@ -83,3 +83,13 @@ it('keeps disk and channel reports without certifying playback', async () => {
     confidence: 'OBSERVED',
   });
 });
+
+it.each(['IDENTITY_UNVERIFIED', 'IDENTITY_MISMATCH'])(
+  'keeps %s distinct from online and offline',
+  (code) => {
+    const result = health.evaluate({ ...base, reportedStatus: code.toLowerCase() });
+    expect(result.connectivity.linkState).toBe('UNKNOWN');
+    expect(result.connectivity.state).toBe('UNKNOWN');
+    expect(codes(result)).toEqual([code]);
+  },
+);

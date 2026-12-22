@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
 import signal
@@ -59,6 +60,7 @@ class ProbeResult:
     success: bool
     latency_ms: int
     detail: str
+    identity_issue: str | None = None
 
 
 def now_iso() -> str:
@@ -138,7 +140,67 @@ def normalize_mac(value: str | None) -> str | None:
     return ":".join(chunk.zfill(2).lower() for chunk in chunks)
 
 
-def resolve_neighbor_mac(host: str, timeout: float) -> str | None:
+def _macos_lookup(host: str, timeout: float) -> tuple[str | None, str]:
+    """Match only the configured IPv4 on the interface selected by macOS."""
+    def read(command):
+        try:
+            result = subprocess.run(command, capture_output=True, text=True,
+                                    timeout=max(0.5, timeout), check=False)
+        except subprocess.TimeoutExpired:
+            return "", "timeout"
+        except OSError:
+            return "", "tool unavailable"
+        if result.returncode:
+            return "", "lookup failed"
+        return result.stdout or "", ""
+
+    route, error = read(["/sbin/route", "-n", "get", host])
+    interface = re.search(r"^\s*interface:\s*(\S+)", route, re.M)
+    if not interface:
+        return None, "route " + (error or "interface unknown")
+    link = interface.group(1)
+    if re.search(r"\bGATEWAY\b", route):
+        return None, f"routed via {link}, local MAC unavailable"
+    pattern = re.compile(r"\(" + re.escape(host) + r"\)\s+at\s+(\S+)\s+on\s+" +
+                         re.escape(link) + r"(?:\s|$)")
+    reason = "no entry"
+    for flags in (["-n", host], ["-an"]):
+        output, error = read(["/usr/sbin/arp", *flags])
+        if error:
+            reason = error
+            continue
+        entries = [m.group(1) for line in output.splitlines() if (m := pattern.search(line))]
+        if not entries:
+            continue
+        if any(not re.fullmatch(r"[\da-fA-F]{1,2}(?::[\da-fA-F]{1,2}){5}", e)
+               for e in entries):
+            reason = "incomplete entry"
+            continue
+        addresses = {normalize_mac(e) for e in entries}
+        if len(addresses) != 1:
+            return None, f"ambiguous entry on {link}"
+        return addresses.pop(), f"ARP on {link}"
+    return None, f"{reason} on {link}"
+
+
+def _macos_ipv4(host: str) -> bool:
+    if platform.system() != "Darwin":
+        return False
+    try:
+        ipaddress.IPv4Address(host)
+        return True
+    except ValueError:
+        return False
+
+
+def resolve_neighbor_mac(
+    host: str, timeout: float, *, diagnostics: list[str] | None = None
+) -> str | None:
+    if _macos_ipv4(host):
+        mac, reason = _macos_lookup(host, timeout)
+        if mac is None and diagnostics is not None:
+            diagnostics.append(reason)
+        return mac
     commands: list[list[str]] = []
 
     if platform.system() == "Darwin":
@@ -230,7 +292,9 @@ def probe_icmp(config: ProbeConfig, timeout: float) -> ProbeResult:
             detail[:240],
         )
 
-    actual_mac = resolve_neighbor_mac(config.host, timeout)
+    diagnostics: list[str] = []
+    actual_mac = resolve_neighbor_mac(config.host, timeout, diagnostics=diagnostics)
+    reason = diagnostics[0] if diagnostics else ""
     expected_mac = normalize_mac(config.expected_mac)
 
     if expected_mac:
@@ -243,7 +307,8 @@ def probe_icmp(config: ProbeConfig, timeout: float) -> ProbeResult:
                 config.required,
                 False,
                 elapsed_ms(start),
-                "ICMP reachable; MAC identity not available",
+                "ICMP reachable; MAC identity not available" + (f" ({reason})" if reason else ""),
+                identity_issue="IDENTITY_UNVERIFIED",
             )
 
         if actual_mac != expected_mac:
@@ -259,6 +324,7 @@ def probe_icmp(config: ProbeConfig, timeout: float) -> ProbeResult:
                     "ICMP reachable; MAC identity mismatch "
                     f"(expected {expected_mac}, got {actual_mac})"
                 ),
+                identity_issue="IDENTITY_MISMATCH",
             )
 
         detail = f"ICMP reachable; MAC verified {actual_mac}"
@@ -408,6 +474,9 @@ def classify(results: list[ProbeResult]) -> str:
         return "OFFLINE"
     required = [item for item in results if item.required]
     considered = required or results
+    for issue in ("IDENTITY_MISMATCH", "IDENTITY_UNVERIFIED"):
+        if any(item.identity_issue == issue for item in considered):
+            return issue
     successes = sum(1 for item in considered if item.success)
     if successes == len(considered):
         return "ONLINE"
@@ -550,6 +619,19 @@ class EdgeGateway:
     ) -> dict[str, Any]:
         results = results or []
 
+        if state in ("IDENTITY_UNVERIFIED", "IDENTITY_MISMATCH"):
+            # The agent is alive. Do not attribute the responding IP's
+            # metadata or an ONLINE assertion to the configured device.
+            return {
+                "timestamp": int(time.time()),
+                "status": state.lower(),
+                "collectionState": "PARTIAL",
+                "collectionIssues": [{"code": "COLLECTION_SOURCE_FAILED",
+                                      "source": "GATEWAY", "detail": state}],
+                "details": {"identityStatus": state},
+                **self.runtime_metadata(pending_buffer_count),
+            }
+
         failed_optional = [
             probe
             for probe in results
@@ -644,17 +726,18 @@ class EdgeGateway:
             ],
         }
 
+        if self.api is None:
+            cycle["delivery"] = "DIAGNOSTIC_ONLY"
+            return self.finalize_cycle(cycle)
+
         if state == "OFFLINE":
             self.store.delete(self.config.device_id)
             cycle["delivery"] = "WITHHELD_TARGET_OFFLINE"
             return self.finalize_cycle(cycle)
 
-        if self.api is None:
-            cycle["delivery"] = "DIAGNOSTIC_ONLY"
-            return self.finalize_cycle(cycle)
-
         pending = self.store.load(self.config.device_id)
-        if pending:
+        # A previous positive heartbeat must not supersede an identity issue.
+        if pending and state not in ("IDENTITY_UNVERIFIED", "IDENTITY_MISMATCH"):
             try:
                 self.api.send(pending)
                 self.store.delete(self.config.device_id)
@@ -788,6 +871,8 @@ def main() -> int:
         if args.once or args.diagnose:
             if cycle is None:
                 return 4
+            if cycle["state"] in ("IDENTITY_UNVERIFIED", "IDENTITY_MISMATCH"):
+                return 5
             return 0 if cycle["state"] != "OFFLINE" else 3
 
         deadline = time.monotonic() + config.interval_seconds

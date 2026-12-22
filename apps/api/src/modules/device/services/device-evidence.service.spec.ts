@@ -389,3 +389,14 @@ it('keeps inventory in the snapshot input without duplicating it in the ledger',
   expect(prisma.evidenceRecord.createMany.mock.calls[0][0].data[0].payload.details)
     .toEqual({ diskCount: 1, reportsUnreachable: true });
 });
+
+it.each(['identity_unverified', 'identity_mismatch'])(
+  'does not credit E1 for %s', async (status) => {
+    const { service, prisma } = createService();
+    await service.recordDirectTelemetry({ id: 'l', deviceType: 'RECORDER' }, {
+      timestamp: 1788537600, status,
+    });
+    expect(prisma.evidenceRecord.createMany.mock.calls[0][0].data[0].level)
+      .toBe('E0_UNKNOWN');
+  },
+);
