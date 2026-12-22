@@ -247,6 +247,7 @@ describe(
     let temporaryUserA: TestIdentity;
 
     let siteBId: string;
+    let deviceBId: string;
 
     const createdOrganizationIds:
       string[] = [];
@@ -450,6 +451,22 @@ describe(
         });
 
       siteBId = siteB.id;
+
+      const deviceB =
+        await prisma.device.create({
+          data: {
+            siteId: siteBId,
+            name:
+              'Organization B Camera',
+            externalId:
+              `ORG-B-CAM-${runId}`,
+            deviceType: 'CAMERA',
+            monitoringMode: 'DIRECT',
+            status: 'ACTIVE',
+          },
+        });
+
+      deviceBId = deviceB.id;
     });
 
     afterAll(async () => {
@@ -488,6 +505,15 @@ describe(
           where: {
             organizationId:
               organizationFilter,
+          },
+        });
+
+        await prisma.device.deleteMany({
+          where: {
+            site: {
+              organizationId:
+                organizationFilter,
+            },
           },
         });
 
@@ -793,6 +819,142 @@ describe(
             ),
           )
           .expect(404);
+
+        // Tenancy: client = organization. Org A must not read or
+        // mutate org B devices/sites, and its overview must not
+        // contain org B data. Cross-org looks like not-found (404).
+        await request(
+          app.getHttpServer(),
+        )
+          .get(
+            `${API}/devices/${deviceBId}`,
+          )
+          .set(
+            bearer(
+              adminABody.accessToken,
+            ),
+          )
+          .expect(404);
+
+        await request(
+          app.getHttpServer(),
+        )
+          .patch(
+            `${API}/devices/${deviceBId}`,
+          )
+          .set(
+            bearer(
+              adminABody.accessToken,
+            ),
+          )
+          .send({
+            name: 'Hijacked Camera',
+          })
+          .expect(404);
+
+        await request(
+          app.getHttpServer(),
+        )
+          .delete(
+            `${API}/devices/${deviceBId}`,
+          )
+          .set(
+            bearer(
+              adminABody.accessToken,
+            ),
+          )
+          .expect(404);
+
+        await request(
+          app.getHttpServer(),
+        )
+          .patch(
+            `${API}/sites/${siteBId}`,
+          )
+          .set(
+            bearer(
+              adminABody.accessToken,
+            ),
+          )
+          .send({
+            name: 'Hijacked Site',
+          })
+          .expect(404);
+
+        await request(
+          app.getHttpServer(),
+        )
+          .delete(
+            `${API}/sites/${siteBId}`,
+          )
+          .set(
+            bearer(
+              adminABody.accessToken,
+            ),
+          )
+          .expect(404);
+
+        const overviewA =
+          await request(
+            app.getHttpServer(),
+          )
+            .get(
+              `${API}/operations/overview`,
+            )
+            .set(
+              bearer(
+                adminABody.accessToken,
+              ),
+            )
+            .expect(200);
+
+        expect(
+          JSON.stringify(
+            overviewA.body,
+          ),
+        ).not.toContain(deviceBId);
+        expect(
+          JSON.stringify(
+            overviewA.body,
+          ),
+        ).not.toContain(siteBId);
+
+        const devicesA =
+          await request(
+            app.getHttpServer(),
+          )
+            .get(`${API}/devices`)
+            .set(
+              bearer(
+                adminABody.accessToken,
+              ),
+            )
+            .expect(200);
+
+        expect(
+          (
+            devicesA.body as Array<{
+              id: string;
+            }>
+          ).some(
+            (device) =>
+              device.id === deviceBId,
+          ),
+        ).toBe(false);
+
+        // The owner organization still sees its own device.
+        await request(
+          app.getHttpServer(),
+        )
+          .get(
+            `${API}/devices/${deviceBId}`,
+          )
+          .set(
+            bearer(
+              adminBBody.accessToken,
+            ),
+          )
+          .expect(200);
 
         const sessionsA =
           await request(
