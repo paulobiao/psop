@@ -14,6 +14,7 @@ import UserManagementPanel from './UserManagementPanel';
 import { useAuthUser } from './AuthGate';
 import { Fleet, Incidents, Priorities, Rail, Sidebar, Topbar, Topology, type FleetSort, type FleetStateFilter, type NavActions } from './components/lovable/LovableShell';
 import type { ConnectivityState, OperationsOverview } from './types';
+import { fleetCondition } from './fleetCondition';
 
 const REFRESH_INTERVAL_MS = 15_000;
 const connectivityOrder: Record<ConnectivityState, number> = { OFFLINE: 0, DEGRADED: 1, NEVER_SEEN: 2, UNKNOWN: 3, ONLINE: 4 };
@@ -91,13 +92,9 @@ export default function App() {
   }, [overview, fleetSearch, fleetSite, fleetState, fleetSort]);
 
   const hasFleetFilters = fleetSearch.trim() !== '' || fleetSite !== 'ALL' || fleetState !== 'ALL' || fleetSort !== 'STATE';
-  const healthLabel = useMemo(() => {
-    if (!overview) return 'Connecting';
-    if (overview.summary.offline > 0 || overview.summary.criticalAlerts > 0) return 'Attention required';
-    if (overview.summary.degraded > 0 || overview.summary.warningAlerts > 0 || overview.summary.neverSeen > 0 || overview.summary.unknown > 0) return 'Review recommended';
-    return 'All systems operational';
-  }, [overview]);
-  const healthTone = !overview ? 'connecting' as const : overview.summary.offline > 0 || overview.summary.criticalAlerts > 0 ? 'critical' as const : overview.summary.degraded > 0 || overview.summary.warningAlerts > 0 || overview.summary.neverSeen > 0 || overview.summary.unknown > 0 ? 'warning' as const : 'healthy' as const;
+  const condition = useMemo(() => overview ? fleetCondition(overview.summary) : null, [overview]);
+  const healthLabel = condition?.label ?? 'Connecting';
+  const healthTone = condition?.tone ?? 'connecting' as const;
 
   const evaluate = () => {
     setEvaluating(true);

@@ -22,6 +22,9 @@ export interface OperationsSummary {
   sites: number;
   cameras: number;
   gatewayManaged: number;
+  unverifiedManaged: number;
+  collectionIssues: number;
+  partialCollection: number;
   online: number;
   degraded: number;
   offline: number;

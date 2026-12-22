@@ -250,6 +250,11 @@ export class OperationsOverviewService {
         cameras: fleet.summary.total,
         gatewayManaged:
           gatewayManaged.length,
+        unverifiedManaged: gatewayManaged.filter(
+          (item) =>
+            item.monitoring.individualVerification ===
+            'NOT_VERIFIED',
+        ).length,
         online: fleet.summary.online,
         degraded: fleet.summary.degraded,
         offline: fleet.summary.offline,
