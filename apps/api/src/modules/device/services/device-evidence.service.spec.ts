@@ -378,3 +378,14 @@ describe('latest stream measurement', () => {
     });
   });
 });
+
+it('keeps inventory in the snapshot input without duplicating it in the ledger', async () => {
+  const { service, prisma } = createService();
+  const details = { recorderInventory: { channels: [] }, diskCount: 1, reportsUnreachable: true };
+  await service.recordDirectTelemetry({ id: 'r', deviceType: 'RECORDER' }, {
+    timestamp: 1788537600, status: 'online', details,
+  });
+  expect(details.recorderInventory).toEqual({ channels: [] });
+  expect(prisma.evidenceRecord.createMany.mock.calls[0][0].data[0].payload.details)
+    .toEqual({ diskCount: 1, reportsUnreachable: true });
+});

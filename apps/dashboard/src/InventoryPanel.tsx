@@ -1,3 +1,4 @@
+import LiveRecorderInventory from './LiveRecorderInventory';
 import RecorderReview from './RecorderReview';
 import {
   Boxes,
@@ -546,6 +547,9 @@ export default function InventoryPanel({
                           <Trash2 size={17} />
                         </button>
                       </div>
+                      {device.deviceType === 'RECORDER' && device.monitoringMode === 'DIRECT' && (
+                        <LiveRecorderInventory id={device.id} site={device.siteId} />
+                      )}
                     </article>
                   ))}
 

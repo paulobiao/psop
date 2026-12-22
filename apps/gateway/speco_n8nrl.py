@@ -633,6 +633,8 @@ def enrich_discovered_children(
     recorder itself exposes. Provider failures never downgrade the core
     recorder collection.
     """
+    if local_env.get("_PSOP_RECORDER_ONLY") == "1":
+        return result
     active_engine = engine or _CHILD_DISCOVERY_ENGINE
 
     username = (
@@ -1045,6 +1047,11 @@ class PsopRecorderApiClient:
             for key, value in details.items()
             if value is not None
         }
+
+        from recorder_inventory import projection
+        inventory = projection(result)
+        if inventory is not None:
+            details["recorderInventory"] = inventory
 
         errors = result.get("errors")
         errors = errors if isinstance(errors, list) else []
@@ -1741,6 +1748,8 @@ def main() -> int:
     mode.add_argument("--inventory", action="store_true")
     mode.add_argument("--diagnose", action="store_true")
     mode.add_argument("--once", action="store_true")
+    parser.add_argument("--recorder-only", action="store_true",
+                        help="Use configured recorder ID without child mappings or child delivery")
     mode.add_argument("--watch", action="store_true")
 
     parser.add_argument(
@@ -1756,6 +1765,13 @@ def main() -> int:
         version=VERSION,
     )
     args = parser.parse_args()
+    if args.recorder_only and not (args.once or args.watch):
+        parser.error("--recorder-only requires --once or --watch")
+
+    if args.recorder_only:
+        local_env["_PSOP_RECORDER_ONLY"] = "1"
+        if not local_env.get("PSOP_SPECO_RECORDER_DEVICE_ID"):
+            parser.error("--recorder-only requires PSOP_SPECO_RECORDER_DEVICE_ID")
 
     if not args.host:
         parser.error(
@@ -1861,7 +1877,11 @@ def main() -> int:
         return 0 if result["status"] == "PASSED" else 4
 
     try:
-        mapping = _load_speco_map(DEFAULT_LOCAL_MAP)
+        if args.recorder_only:
+            configured = local_env["PSOP_SPECO_RECORDER_DEVICE_ID"]
+            mapping = {"recorder": {"deviceId": configured}, "channels": {}}
+        else:
+            mapping = _load_speco_map(DEFAULT_LOCAL_MAP)
 
         recorder_mapping = mapping["recorder"]
         recorder_device_id = recorder_mapping["deviceId"]
@@ -1978,7 +1998,7 @@ def main() -> int:
         # --once against an unreachable recorder: no heartbeat was sent.
         return 7
 
-    if delivery.get("unmappedChannels"):
+    if not args.recorder_only and delivery.get("unmappedChannels"):
         return 8
 
     return 0

@@ -94,7 +94,12 @@ export class DeviceEvidenceService {
           collectionState: input.collectionState ?? null,
           collectionIssues: input.collectionIssues ?? null,
           capabilities: input.capabilities ?? null,
-          details: input.details ?? null,
+          // The current inventory belongs in the snapshot. Avoid duplicating
+          // the complete channel list in every immutable heartbeat.
+          details: input.details
+            ? Object.fromEntries(Object.entries(input.details)
+                .filter(([key]) => key !== 'recorderInventory'))
+            : null,
         }),
       }],
       skipDuplicates: true,
