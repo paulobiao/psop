@@ -1,6 +1,6 @@
 import { AlertTriangle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { evaluateFleetConnectivity, getOperationsOverview } from './api';
+import { evaluateFleetConnectivity, getOperationsOverview, getSites } from './api';
 import AlertManagementPanel from './AlertManagementPanel';
 import AuditLogPanel from './AuditLogPanel';
 import DeviceDetailsPanel from './DeviceDetailsPanel';
@@ -13,7 +13,9 @@ import SiteDetailsPanel from './SiteDetailsPanel';
 import UserManagementPanel from './UserManagementPanel';
 import { useAuthUser } from './AuthGate';
 import { Fleet, Incidents, Priorities, Rail, Sidebar, Topbar, Topology, type FleetSort, type FleetStateFilter, type NavActions } from './components/lovable/LovableShell';
-import type { ConnectivityState, OperationsOverview } from './types';
+import type { ConnectivityState, OperationsOverview, Site } from './types';
+import GlobeOverview from './GlobeOverview';
+import { buildGlobeSites, sitesFromOverview, summaryForSite } from './globeSites';
 import { collectionIssueDetails, fleetCondition, fleetSealReasons, uniqueDeviceCount } from './fleetCondition';
 
 const REFRESH_INTERVAL_MS = 15_000;
@@ -49,12 +51,20 @@ export default function App() {
   const [fleetSite, setFleetSite] = useState('ALL');
   const [fleetState, setFleetState] = useState<FleetStateFilter>('ALL');
   const [fleetSort, setFleetSort] = useState<FleetSort>('STATE');
+  const [sites, setSites] = useState<Site[]>([]);
+  const [layer, setLayer] = useState<'globe' | 'site'>('globe');
+  const [selectedSiteId, setSelectedSiteId] = useState<string | null>(null);
 
   const loadOverview = useCallback(async (silent = false) => {
     const controller = new AbortController();
     if (silent) setRefreshing(true); else setLoading(true);
     try {
-      setOverview(await getOperationsOverview(controller.signal));
+      const [nextOverview, nextSites] = await Promise.all([
+        getOperationsOverview(controller.signal),
+        getSites(controller.signal).catch(() => [] as Site[]),
+      ]);
+      setOverview(nextOverview);
+      setSites(nextSites.length ? nextSites : sitesFromOverview(nextOverview));
       setError(null);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Unable to load PSOP operations');
@@ -92,7 +102,14 @@ export default function App() {
   }, [overview, fleetSearch, fleetSite, fleetState, fleetSort]);
 
   const hasFleetFilters = fleetSearch.trim() !== '' || fleetSite !== 'ALL' || fleetState !== 'ALL' || fleetSort !== 'STATE';
-  const condition = useMemo(() => overview ? fleetCondition(overview.summary) : null, [overview]);
+  const selectedSite = sites.find((site) => site.id === selectedSiteId) ?? null;
+  const siteFleet = useMemo(() => overview && selectedSite
+    ? overview.fleet.filter((item) => item.device.siteId === selectedSite.id) : overview?.fleet ?? [], [overview, selectedSite]);
+  const siteManaged = useMemo(() => overview && selectedSite
+    ? overview.gatewayManaged.filter((item) => item.device.siteId === selectedSite.id) : overview?.gatewayManaged ?? [], [overview, selectedSite]);
+  const siteSummary = useMemo(() => overview && selectedSite
+    ? summaryForSite(selectedSite, overview) : overview?.summary, [overview, selectedSite]);
+  const condition = useMemo(() => siteSummary ? fleetCondition(siteSummary) : null, [siteSummary]);
   const healthLabel = condition?.label ?? 'Connecting';
   const healthTone = condition?.tone ?? 'connecting' as const;
 
@@ -114,17 +131,21 @@ export default function App() {
     <Sidebar role={authUser.role} userName={authUser.name} alertCount={overview?.summary.activeAlerts ?? 0} actions={navigationActions} />
     <main className="min-w-0 flex-1">
       {error && <div className="m-5 flex items-center gap-2 rounded-xl border border-critical/40 bg-critical/10 p-3 text-sm text-critical"><AlertTriangle size={18} /><span>{error}</span></div>}
-      {overview && <>
-        <Topbar summary={overview.summary} siteName={overview.fleet[0]?.device.siteName ?? 'All monitored sites'} siteCode={overview.fleet[0]?.device.siteCode ?? 'FLEET'} generatedAt={overview.generatedAt} healthLabel={healthLabel} healthTone={healthTone} sealReasons={fleetSealReasons(overview.summary, overview.fleet)} sealDetail={collectionIssueDetails(overview.fleet).join('; ')} uniqueDevices={uniqueDeviceCount(overview.fleet.map(x=>x.device.id), overview.gatewayManaged.map(x=>x.device.id))} refreshing={refreshing} evaluating={evaluating} canEvaluate={authUser.role !== 'VIEWER'} onRefresh={() => void loadOverview(true)} onEvaluate={evaluate} />
+      {overview && layer === 'globe' && (
+        <GlobeOverview sites={buildGlobeSites(sites, overview)} onOpen={(siteId) => { setSelectedSiteId(siteId); setFleetSite(siteId); setLayer('site'); }} />
+      )}
+      {overview && layer === 'site' && siteSummary && <>
+        <button type="button" className="globe-back" onClick={() => setLayer('globe')}>← All sites</button>
+        <Topbar summary={siteSummary} siteName={selectedSite?.name ?? 'All monitored sites'} siteCode={selectedSite?.code ?? 'FLEET'} generatedAt={overview.generatedAt} healthLabel={healthLabel} healthTone={healthTone} sealReasons={fleetSealReasons(siteSummary, siteFleet)} sealDetail={collectionIssueDetails(siteFleet).join('; ')} uniqueDevices={uniqueDeviceCount(siteFleet.map(x=>x.device.id), siteManaged.map(x=>x.device.id))} refreshing={refreshing} evaluating={evaluating} canEvaluate={authUser.role !== 'VIEWER'} onRefresh={() => void loadOverview(true)} onEvaluate={evaluate} />
         <div className="space-y-5 p-5">
-          <Priorities summary={overview.summary} collectionDetails={collectionIssueDetails(overview.fleet)} selected={fleetState} onSelect={setFleetState} onAlerts={() => setAlertManagementOpen(true)} />
+          <Priorities summary={siteSummary} collectionDetails={collectionIssueDetails(siteFleet)} selected={fleetState} onSelect={setFleetState} onAlerts={() => setAlertManagementOpen(true)} />
           <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
             <div className="space-y-5">
-              <Topology fleet={overview.fleet} managed={overview.gatewayManaged} summary={overview.summary} onSelect={setSelectedDeviceId} />
-              <Fleet items={filteredFleet} total={overview.fleet.length} managed={overview.gatewayManaged} uniqueDevices={uniqueDeviceCount(overview.fleet.map(x=>x.device.id), overview.gatewayManaged.map(x=>x.device.id))} search={fleetSearch} site={fleetSite} state={fleetState} sort={fleetSort} sites={fleetSites} hasFilters={hasFleetFilters} onSearch={setFleetSearch} onSite={setFleetSite} onState={setFleetState} onSort={setFleetSort} onClear={clearFilters} onSelect={setSelectedDeviceId} />
+              <Topology fleet={siteFleet} managed={siteManaged} summary={siteSummary} onSelect={setSelectedDeviceId} />
+              <Fleet items={filteredFleet} total={siteFleet.length} managed={siteManaged} uniqueDevices={uniqueDeviceCount(siteFleet.map(x=>x.device.id), siteManaged.map(x=>x.device.id))} search={fleetSearch} site={fleetSite} state={fleetState} sort={fleetSort} sites={fleetSites} hasFilters={hasFleetFilters} onSearch={setFleetSearch} onSite={setFleetSite} onState={setFleetState} onSort={setFleetSort} onClear={clearFilters} onSelect={setSelectedDeviceId} />
               <Incidents items={overview.recentIncidents ?? []} onOpen={() => setIncidentHistoryOpen(true)} />
             </div>
-            <Rail alerts={overview.activeAlerts} events={overview.recentEvents} onOpenAlerts={() => setAlertManagementOpen(true)} />
+            <Rail alerts={selectedSite ? overview.activeAlerts.filter((alert) => alert.siteCode === selectedSite.code) : overview.activeAlerts} events={overview.recentEvents} onOpenAlerts={() => setAlertManagementOpen(true)} />
           </div>
         </div>
       </>}
