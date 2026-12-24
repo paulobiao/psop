@@ -20,6 +20,7 @@ import {
   DeviceRepository,
   type DeviceWithSite,
 } from '../repositories/device.repository.js';
+import { serialDiverges } from '../domain/collected-identity.js';
 import { DeviceTelemetryService } from './device-telemetry.service.js';
 
 type OperationalSnapshot = Awaited<
@@ -156,6 +157,7 @@ export class DeviceIntelligenceService {
       identity,
       rawObservation,
       capabilities,
+      this.str(rawObservation?.macAddress ?? rawTelemetry?.macAddress),
     );
 
     return {
@@ -218,9 +220,22 @@ export class DeviceIntelligenceService {
       capabilities,
       network: {
         ipAddress: this.declaredField(device.ipAddress),
-        // No monitoring path currently exposes a MAC to the API, and the
-        // inventory has no MAC column. Always null — never inferred.
-        macAddress: { ...NULL_FIELD },
+        // Collected MAC from the snapshot (observation over telemetry,
+        // matching the primary source). The inventory has no MAC column,
+        // so there is no declared fallback; absent stays null, never
+        // inferred.
+        macAddress: this.pick(
+          {
+            value: this.str(
+              rawObservation?.macAddress ?? rawTelemetry?.macAddress,
+            ),
+            source: this.sourceToEvidence(primarySource),
+            confidence: this.confidenceFor(primarySource, verified),
+            observerDeviceId: rawObservation?.recorderDeviceId ?? null,
+            observedAt: primaryObservedAt,
+          },
+          NULL_FIELD,
+        ),
         protocols: rawObservation?.protocol ? [rawObservation.protocol] : [],
       },
       recorderChannel: this.buildRecorderChannel(
@@ -323,9 +338,39 @@ export class DeviceIntelligenceService {
     const observedFirmware =
       rawObservation?.firmware ?? rawTelemetry?.firmware ?? null;
 
+    // Collected identity prefers the snapshot (observation over telemetry,
+    // matching the primary source) and falls back to the declared
+    // inventory value, labelled DECLARED. The manufacturer source travels
+    // with the row that supplied the manufacturer.
+    const manufacturerRow = this.str(rawObservation?.manufacturer)
+      ? rawObservation
+      : this.str(rawTelemetry?.manufacturer)
+        ? rawTelemetry
+        : null;
+    const collectedManufacturer = this.str(manufacturerRow?.manufacturer);
+    const manufacturerSource = collectedManufacturer
+      ? (manufacturerRow?.manufacturerSource ?? null)
+      : null;
+    const collectedSerial = this.str(
+      rawObservation?.serialNumber ?? rawTelemetry?.serialNumber,
+    );
+
     return {
-      // The adapters do not report a manufacturer; it lives in the inventory.
-      manufacturer: this.declaredField(device.manufacturer),
+      // A manufacturer inferred from the model catalog is labelled
+      // INFERRED, never presented as an observed fact.
+      manufacturer: this.pick(
+        {
+          value: collectedManufacturer,
+          source: observedSource,
+          confidence:
+            manufacturerSource === 'INFERRED_FROM_MODEL'
+              ? 'INFERRED'
+              : observedConfidence,
+          observerDeviceId: rawObservation?.recorderDeviceId ?? null,
+          observedAt,
+        },
+        this.declaredField(device.manufacturer),
+      ),
       model: this.pick(
         {
           value: observedModel,
@@ -346,8 +391,23 @@ export class DeviceIntelligenceService {
         },
         this.declaredField(device.firmwareVersion),
       ),
-      // No adapter sends a serial number (explicitly excluded from telemetry).
-      serialNumber: this.declaredField(device.serialNumber),
+      serialNumber: this.pick(
+        {
+          value: collectedSerial,
+          source: observedSource,
+          confidence: observedConfidence,
+          observerDeviceId: rawObservation?.recorderDeviceId ?? null,
+          observedAt,
+        },
+        this.declaredField(device.serialNumber),
+      ),
+      manufacturerSource,
+      // Divergence only signals; the declared value above is not
+      // overwritten in inventory and telemetry is not blocked.
+      serialDivergence: serialDiverges(
+        collectedSerial,
+        device.serialNumber,
+      ),
       hardwareVersion: this.pick(
         {
           value: this.str(details?.hardwareVersion),
@@ -666,6 +726,7 @@ export class DeviceIntelligenceService {
     identity: DeviceIntelligence['identity'],
     rawObservation: RecorderObservationSnapshot | null,
     capabilities: OperationalCapabilities | null,
+    collectedMacAddress: string | null,
   ): string[] {
     const limitations: string[] = [];
 
@@ -701,15 +762,24 @@ export class DeviceIntelligenceService {
 
     if (identity.serialNumber.value === null) {
       limitations.push(
-        'Serial number is not collected by any adapter and is not declared ' +
-          'in inventory.',
+        'Serial number was not collected from the equipment and is not ' +
+          'declared in inventory.',
       );
     }
 
-    limitations.push(
-      'MAC address is not exposed to the API by any current monitoring path ' +
-        'and has no inventory field; it is always null here.',
-    );
+    if (identity.manufacturerSource === 'INFERRED_FROM_MODEL') {
+      limitations.push(
+        'Manufacturer was inferred from the model catalog, not reported ' +
+          'by the equipment; it is labelled INFERRED, not observed fact.',
+      );
+    }
+
+    if (collectedMacAddress === null) {
+      limitations.push(
+        'MAC address was not collected from the equipment and has no ' +
+          'inventory field; it is null here and never inferred.',
+      );
+    }
 
     if (
       !capabilities ||

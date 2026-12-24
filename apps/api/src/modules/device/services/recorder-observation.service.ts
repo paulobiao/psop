@@ -12,6 +12,7 @@ import type {
 import type {
   DeviceWithSite,
 } from '../repositories/device.repository.js';
+import { normalizeMacAddress } from '../domain/collected-identity.js';
 
 @Injectable()
 export class RecorderObservationService {
@@ -117,6 +118,15 @@ export class RecorderObservationService {
             frameRate: observation.frameRate,
             model: observation.model,
             firmware: observation.firmware,
+            // Collected identity: absent (undefined) preserves the
+            // previously collected fact on update; see LocalTelemetryService.
+            manufacturer: observation.manufacturer,
+            manufacturerSource: observation.manufacturerSource,
+            serialNumber: observation.serialNumber,
+            macAddress:
+              observation.macAddress === undefined
+                ? undefined
+                : normalizeMacAddress(observation.macAddress),
           },
           create: {
             deviceId: observation.deviceId,
@@ -135,6 +145,15 @@ export class RecorderObservationService {
             frameRate: observation.frameRate,
             model: observation.model,
             firmware: observation.firmware,
+            // Collected identity: absent (undefined) preserves the
+            // previously collected fact on update; see LocalTelemetryService.
+            manufacturer: observation.manufacturer,
+            manufacturerSource: observation.manufacturerSource,
+            serialNumber: observation.serialNumber,
+            macAddress:
+              observation.macAddress === undefined
+                ? undefined
+                : normalizeMacAddress(observation.macAddress),
           },
         }),
       ),

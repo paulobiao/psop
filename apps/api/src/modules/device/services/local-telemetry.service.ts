@@ -13,6 +13,7 @@ import type {
 import type {
   DeviceWithSite,
 } from '../repositories/device.repository.js';
+import { normalizeMacAddress } from '../domain/collected-identity.js';
 
 type LocalEvent =
   Prisma.DeviceConnectivityEventGetPayload<{
@@ -83,6 +84,22 @@ export class LocalTelemetryService {
         ? undefined
         : (input.capabilities as unknown as Prisma.InputJsonValue);
 
+    // Collected identity: an absent field (undefined) preserves the
+    // previously collected fact instead of erasing it on a partial cycle;
+    // Prisma skips undefined on update and stores null on create. The
+    // gateway never sends explicit null for identity. MAC is normalised
+    // to uppercase here as well as in the DTO, so direct service callers
+    // cannot persist a second casing of the same address.
+    const identity = {
+      manufacturer: input.manufacturer,
+      manufacturerSource: input.manufacturerSource,
+      serialNumber: input.serialNumber,
+      macAddress:
+        input.macAddress === undefined
+          ? undefined
+          : normalizeMacAddress(input.macAddress),
+    };
+
     return this.prisma.deviceTelemetrySnapshot.upsert({
       where: { deviceId },
       update: {
@@ -95,6 +112,7 @@ export class LocalTelemetryService {
         uptimeSeconds: input.uptimeSeconds,
         model: input.model,
         firmware: input.firmware,
+        ...identity,
         details,
         collectionState: input.collectionState ?? null,
         collectionIssues,
@@ -110,6 +128,7 @@ export class LocalTelemetryService {
         uptimeSeconds: input.uptimeSeconds,
         model: input.model,
         firmware: input.firmware,
+        ...identity,
         details,
         collectionState: input.collectionState ?? null,
         collectionIssues,

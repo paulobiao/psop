@@ -9,6 +9,13 @@ import { PrismaService } from '../../../database/prisma.service.js';
 import type { IngestDeviceTelemetryDto } from '../dto/ingest-device-telemetry.dto.js';
 import type { RecorderObservedDeviceDto } from '../dto/ingest-recorder-observations.dto.js';
 import { DeviceRepository } from '../repositories/device.repository.js';
+import {
+  collectedIdentityHash,
+  hasCollectedIdentity,
+  normalizeCollectedIdentity,
+  serialDiverges,
+  type CollectedIdentity,
+} from '../domain/collected-identity.js';
 
 type StreamPayload = Pick<
   IngestStreamEvidenceDto,
@@ -63,7 +70,13 @@ export class DeviceEvidenceService {
   }
 
   async recordDirectTelemetry(
-    device: { id: string; deviceType: string },
+    device: {
+      id: string;
+      deviceType: string;
+      // Declared inventory serial, used only to flag divergence against the
+      // collected one. The ingestion caller passes the full device row.
+      serialNumber?: string | null;
+    },
     input: IngestDeviceTelemetryDto,
   ) {
     const observedAt = new Date(input.timestamp * 1000);
@@ -72,11 +85,11 @@ export class DeviceEvidenceService {
     );
     const unconfirmed = ['unreachable', 'identity_unverified', 'identity_mismatch']
       .includes(input.status?.trim().toLowerCase() ?? '');
-    return this.prisma.evidenceRecord.createMany({
-      data: [{
+    const source = this.directSource(device.deviceType);
+    const records: Prisma.EvidenceRecordCreateManyInput[] = [{
         deviceId: device.id,
         kind: 'OBSERVATION',
-        source: this.directSource(device.deviceType),
+        source,
         confidence: 'OBSERVED',
         // An unidentified responder does not establish device reachability.
         level: unconfirmed ? 'E0_UNKNOWN' : 'E1_ENDPOINT_REACHABLE',
@@ -101,10 +114,97 @@ export class DeviceEvidenceService {
             ? Object.fromEntries(Object.entries(input.details)
                 .filter(([key]) => key !== 'recorderInventory'))
             : null,
+          // Collected manufacturer/serial/MAC are not duplicated into every
+          // heartbeat payload; they live in the snapshot and in the
+          // change-only E2 identity evidence below.
         }),
-      }],
+      }];
+
+    // An unidentified/unreachable responder establishes neither reachability
+    // (E1 above) nor identity (E2): do not credit identity it claims.
+    if (!unconfirmed) {
+      const identity = this.identityRecord({
+        deviceId: device.id,
+        observerDeviceId: null,
+        source,
+        observedAt,
+        identity: normalizeCollectedIdentity(input),
+        declaredSerialNumber: device.serialNumber ?? null,
+        keyPrefix: `device:${device.id}:identity`,
+      });
+      if (identity) {
+        records.push(identity);
+      }
+    }
+
+    return this.prisma.evidenceRecord.createMany({
+      data: records,
       skipDuplicates: true,
     });
+  }
+
+  /**
+   * E2_IDENTITY_OBSERVED for one collected identity set, or null when
+   * nothing was collected. The sourceEventKey carries a hash of the whole
+   * set (identity + divergence + declared serial), so re-reporting the
+   * same identity every heartbeat dedupes via skipDuplicates and only a
+   * changed set appends a ledger entry. Identity does not expire on the
+   * heartbeat TTL: expiresAt stays null (the snapshot holds the current
+   * set; a TTL would strand an unchanged identity as expired evidence
+   * that the hash dedupe could never re-emit).
+   *
+   * Divergence only signals: the declared `Device` row is never
+   * overwritten and telemetry is never blocked. An inferred manufacturer
+   * keeps its INFERRED_FROM_MODEL label in the payload; confidence stays
+   * OBSERVED for the collected set as a whole and the manufacturer is
+   * never promoted to fact. Serial/MAC appear only in this payload,
+   * inside the organization, and are never logged.
+   */
+  private identityRecord(args: {
+    deviceId: string;
+    observerDeviceId: string | null;
+    source: 'DEVICE' | 'ADAPTER' | 'GATEWAY' | 'RECORDER';
+    observedAt: Date;
+    identity: CollectedIdentity;
+    declaredSerialNumber: string | null;
+    keyPrefix: string;
+  }): Prisma.EvidenceRecordCreateManyInput | null {
+    if (!hasCollectedIdentity(args.identity)) {
+      return null;
+    }
+    const divergence = serialDiverges(
+      args.identity.serialNumber,
+      args.declaredSerialNumber,
+    );
+    const hash = collectedIdentityHash(
+      args.identity,
+      divergence,
+      args.declaredSerialNumber,
+    );
+    return {
+      deviceId: args.deviceId,
+      observerDeviceId: args.observerDeviceId,
+      kind: 'OBSERVATION',
+      source: args.source,
+      confidence: 'OBSERVED',
+      level: 'E2_IDENTITY_OBSERVED',
+      subject: 'device.identity',
+      observedAt: args.observedAt,
+      expiresAt: null,
+      sourceEventKey: `${args.keyPrefix}:${hash}`,
+      payload: this.json({
+        manufacturer: args.identity.manufacturer,
+        manufacturerSource: args.identity.manufacturerSource,
+        serialNumber: args.identity.serialNumber,
+        macAddress: args.identity.macAddress,
+        model: args.identity.model,
+        firmware: args.identity.firmware,
+        serialDivergence: divergence,
+        ...(divergence
+          ? { declaredSerialNumber: args.declaredSerialNumber }
+          : {}),
+      }),
+    };
   }
 
   private directSource(deviceType: string): 'DEVICE' | 'ADAPTER' | 'GATEWAY' {
@@ -125,21 +225,76 @@ export class DeviceEvidenceService {
     const observedAt = new Date(timestamp * 1000);
     const expiresAt = new Date(observedAt.getTime() + EVIDENCE_TTL_MS);
 
-    return this.prisma.evidenceRecord.createMany({
-      data: observations.map((observation) => ({
+    const identities = observations.map((observation) =>
+      normalizeCollectedIdentity(observation),
+    );
+
+    // Declared serials are needed only to flag divergence, and only for
+    // observations that actually collected a serial. Scoped to children of
+    // the authenticated recorder, matching the upsert guard.
+    const serialDeviceIds = observations
+      .filter((_, index) => identities[index].serialNumber !== null)
+      .map((observation) => observation.deviceId);
+    const declaredByDeviceId = new Map<string, string | null>();
+    if (serialDeviceIds.length > 0) {
+      const declared = await this.prisma.device.findMany({
+        where: {
+          id: { in: serialDeviceIds },
+          gatewayDeviceId: recorderDeviceId,
+        },
+        select: { id: true, serialNumber: true },
+      });
+      for (const row of declared) {
+        declaredByDeviceId.set(row.id, row.serialNumber);
+      }
+    }
+
+    const records: Prisma.EvidenceRecordCreateManyInput[] =
+      observations.map((observation) => {
+        // Identity fields are not duplicated into every heartbeat payload;
+        // they live in the snapshot and the change-only E2 evidence below.
+        const {
+          manufacturer: _manufacturer,
+          manufacturerSource: _manufacturerSource,
+          serialNumber: _serialNumber,
+          macAddress: _macAddress,
+          ...channelPayload
+        } = observation;
+        return {
+          deviceId: observation.deviceId,
+          observerDeviceId: recorderDeviceId,
+          kind: 'OBSERVATION' as const,
+          source: 'RECORDER' as const,
+          // A recorder report alone cannot verify playback or profile discovery.
+          confidence: 'OBSERVED' as const,
+          level: 'E0_UNKNOWN' as const,
+          subject: 'recorder.channel',
+          observedAt,
+          expiresAt,
+          sourceEventKey: `recorder:${recorderDeviceId}:${observation.deviceId}:${timestamp}`,
+          payload: this.json(channelPayload),
+        };
+      });
+
+    observations.forEach((observation, index) => {
+      const identity = this.identityRecord({
         deviceId: observation.deviceId,
         observerDeviceId: recorderDeviceId,
-        kind: 'OBSERVATION' as const,
-        source: 'RECORDER' as const,
-        // A recorder report alone cannot verify playback or profile discovery.
-        confidence: 'OBSERVED' as const,
-        level: 'E0_UNKNOWN' as const,
-        subject: 'recorder.channel',
+        source: 'RECORDER',
         observedAt,
-        expiresAt,
-        sourceEventKey: `recorder:${recorderDeviceId}:${observation.deviceId}:${timestamp}`,
-        payload: this.json(observation),
-      })),
+        identity: identities[index],
+        declaredSerialNumber:
+          declaredByDeviceId.get(observation.deviceId) ?? null,
+        keyPrefix:
+          `recorder:${recorderDeviceId}:${observation.deviceId}:identity`,
+      });
+      if (identity) {
+        records.push(identity);
+      }
+    });
+
+    return this.prisma.evidenceRecord.createMany({
+      data: records,
       skipDuplicates: true,
     });
   }

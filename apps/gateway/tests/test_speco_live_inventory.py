@@ -10,10 +10,10 @@ class InventoryTests(unittest.TestCase):
     def setUp(self):
         self.data = reachable_result(observed=1700000000)
         self.data['channels'] = [dict(channelNumber=1, online=True, model='DS-2CD2122FWD-IS',
-            channelId='private', serial='private', mac='private', name='private',
+            channelId='private', serial='CAM-SERIAL-1', mac='aa:bb:cc:dd:ee:ff', name='private',
             password='private', ip='private', recordingAvailability='AVAILABLE')]
         self.data['storage']['disks'] = [dict(model='ST1000LM035-1RK172', sizeRaw=100,
-            freeSpaceRaw=25, serial='private', id='private', status='read/write')]
+            freeSpaceRaw=25, serial='DISK-SERIAL-1', id='private', status='read/write')]
 
     def test_only_heartbeat_needed(self):
         api = CapturingApi()
@@ -21,6 +21,9 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(len(api.posts), 1)
         report = api.online_posts[0]['details']['recorderInventory']
         self.assertNotIn('private', json.dumps(report))
+        self.assertEqual(report['channels'][0]['serialNumber'], 'CAM-SERIAL-1')
+        self.assertEqual(report['channels'][0]['macAddress'], 'AA:BB:CC:DD:EE:FF')
+        self.assertEqual(report['disks'][0]['serialNumber'], 'DISK-SERIAL-1')
         self.assertEqual(report['channels'][0]['manufacturer'], 'Hikvision')
         self.assertEqual(report['disks'][0]['manufacturerSource'], 'INFERRED_FROM_MODEL')
 

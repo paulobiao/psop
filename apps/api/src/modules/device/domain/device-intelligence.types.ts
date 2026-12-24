@@ -46,9 +46,16 @@ export type EvidenceSource =
  *  - `VERIFIED` — a recorder authoritatively confirmed it for this channel
  *                 (`individualVerification === 'RECORDER_VERIFIED'`).
  *  - `OBSERVED` — collected live from the equipment / adapter / gateway.
+ *  - `INFERRED` — derived by PSOP/gateway from another collected fact
+ *                 (e.g. manufacturer inferred from the model catalog).
+ *                 Labelled as inferred, never presented as observed fact.
  *  - `DECLARED` — entered by a human in the inventory; not observed.
  */
-export type EvidenceConfidence = 'VERIFIED' | 'OBSERVED' | 'DECLARED';
+export type EvidenceConfidence =
+  | 'VERIFIED'
+  | 'OBSERVED'
+  | 'INFERRED'
+  | 'DECLARED';
 
 /**
  * `FRESH`   — inside the Health Engine freshness window and link ONLINE.
@@ -95,6 +102,19 @@ export interface DeviceIntelligenceIdentity {
   hardwareVersion: IntelligenceField;
   apiVersion: IntelligenceField;
   onvifVersion: IntelligenceField;
+  /**
+   * Provenance of the collected manufacturer as reported by the gateway
+   * (`RECORDER_REPORT` | `INFERRED_FROM_MODEL` | `DEVICE_REPORT` |
+   * `UNKNOWN`), or null when no manufacturer was collected. When it is
+   * `INFERRED_FROM_MODEL`, `manufacturer.confidence` is `INFERRED`.
+   */
+  manufacturerSource: string | null;
+  /**
+   * True when a collected serial exists, a declared serial exists, and
+   * they differ. Divergence only signals: the declared inventory value is
+   * never overwritten and telemetry is never blocked.
+   */
+  serialDivergence: boolean;
 }
 
 export interface DeviceIntelligenceMonitoring {

@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -8,10 +8,21 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
+import {
+  MAC_ADDRESS_PATTERN,
+  MANUFACTURER_MAX_LENGTH,
+  MANUFACTURER_SOURCES,
+  SERIAL_NUMBER_MAX_LENGTH,
+  SERIAL_NUMBER_PATTERN,
+  normalizeMacInput,
+  trimIdentityInput,
+  type ManufacturerSource,
+} from '../domain/collected-identity.js';
 
 export class RecorderObservedDeviceDto {
   @IsUUID()
@@ -83,6 +94,35 @@ export class RecorderObservedDeviceDto {
   @IsString()
   @MaxLength(120)
   firmware?: string;
+
+  // Collected identity for this channel, as reported by the recorder (or
+  // enriched from the camera itself). Same rules as direct telemetry:
+  // absent preserves the previously collected fact, an inferred
+  // manufacturer stays labelled, serial/MAC never leave the organization
+  // and are never logged.
+  @IsOptional()
+  @Transform(({ value }) => trimIdentityInput(value))
+  @IsString()
+  @MaxLength(MANUFACTURER_MAX_LENGTH)
+  manufacturer?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => trimIdentityInput(value))
+  @IsIn(MANUFACTURER_SOURCES)
+  manufacturerSource?: ManufacturerSource;
+
+  @IsOptional()
+  @Transform(({ value }) => trimIdentityInput(value))
+  @IsString()
+  @MaxLength(SERIAL_NUMBER_MAX_LENGTH)
+  @Matches(SERIAL_NUMBER_PATTERN)
+  serialNumber?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => normalizeMacInput(value))
+  @IsString()
+  @Matches(MAC_ADDRESS_PATTERN)
+  macAddress?: string;
 }
 
 export class IngestRecorderObservationsDto {

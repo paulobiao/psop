@@ -16,10 +16,15 @@ class AutoTests(unittest.TestCase):
             c = Mock(local_inventory=False)
             for i in (1, 2):
                 c.collect.return_value = dict(host='localhost',recorderReachable=True,
-                    observedAtEpoch=i,recorder=dict(serial='private'),
-                    channels=[dict(manufacturer='ONVIF', model='DS-2CD2123G0-I',serial='private')],
-                    storage=dict(disks=[dict(serial='private')]))
-                self.assertNotIn('private',str(s._collect_inventory(c)))
+                    observedAtEpoch=i,recorder=dict(serial='REC-SERIAL-1'),
+                    channels=[dict(manufacturer='ONVIF', model='DS-2CD2123G0-I',serial='CAM-SERIAL-1')],
+                    storage=dict(disks=[dict(serial='DISK-SERIAL-1')]))
+                # Identity persists for organization-scoped API delivery:
+                # _collect_inventory no longer strips serials.
+                collected = s._collect_inventory(c)
+                self.assertEqual(collected['recorder']['serial'],'REC-SERIAL-1')
+                self.assertEqual(collected['channels'][0]['serial'],'CAM-SERIAL-1')
+                self.assertEqual(collected['storage']['disks'][0]['serial'],'DISK-SERIAL-1')
                 self.assertFalse(c.local_inventory)
             files = list(Path(folder).rglob('*.json'))
             self.assertEqual(len(files),1)
@@ -28,7 +33,7 @@ class AutoTests(unittest.TestCase):
             self.assertEqual(report['observedAtEpoch'],2)
             self.assertEqual(report['arpStatus'],'EMPTY')
             self.assertEqual(report['channels'][0]['manufacturer'],'Hikvision')
-            self.assertEqual(report['recorder']['serial'],'private')
+            self.assertEqual(report['recorder']['serial'],'REC-SERIAL-1')
 
     def test_outage(self):
         self.assertIsNone(a.update_latest(dict(recorderReachable=False),None))

@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
@@ -10,11 +10,23 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
+import {
+  MAC_ADDRESS_PATTERN,
+  MANUFACTURER_MAX_LENGTH,
+  MANUFACTURER_SOURCES,
+  SERIAL_NUMBER_MAX_LENGTH,
+  SERIAL_NUMBER_PATTERN,
+  normalizeMacInput,
+  trimIdentityInput,
+  type ManufacturerSource,
+} from '../domain/collected-identity.js';
+import { IsRecorderInventoryDetails } from './recorder-inventory.validator.js';
 
 const EDGE_AGENT_DELIVERY_STATES = [
   'DELIVERED',
@@ -145,8 +157,38 @@ export class IngestDeviceTelemetryDto {
   @MaxLength(120)
   firmware?: string;
 
+  // Collected identity, as reported by the equipment/adapter. Optional:
+  // absent means "not collected this cycle" and preserves the previously
+  // collected fact. An inferred manufacturer stays labelled via
+  // manufacturerSource and is never promoted to fact. Serial/MAC persist
+  // only inside the organization and are never logged.
+  @IsOptional()
+  @Transform(({ value }) => trimIdentityInput(value))
+  @IsString()
+  @MaxLength(MANUFACTURER_MAX_LENGTH)
+  manufacturer?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => trimIdentityInput(value))
+  @IsIn(MANUFACTURER_SOURCES)
+  manufacturerSource?: ManufacturerSource;
+
+  @IsOptional()
+  @Transform(({ value }) => trimIdentityInput(value))
+  @IsString()
+  @MaxLength(SERIAL_NUMBER_MAX_LENGTH)
+  @Matches(SERIAL_NUMBER_PATTERN)
+  serialNumber?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => normalizeMacInput(value))
+  @IsString()
+  @Matches(MAC_ADDRESS_PATTERN)
+  macAddress?: string;
+
   @IsOptional()
   @IsObject()
+  @IsRecorderInventoryDetails()
   details?: Record<string, unknown>;
 
   @IsOptional()

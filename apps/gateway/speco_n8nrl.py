@@ -28,6 +28,13 @@ from child_device_discovery import (
     DeviceCredential,
     DiscoveredEndpoint,
 )
+from recorder_inventory import (
+    manufacturer_identity,
+    meaningful_manufacturer,
+    projection,
+    valid_mac_address,
+    valid_serial_number,
+)
 
 VERSION = "0.1.0"
 USER_AGENT = f"PSOP-Speco-N8NRL-Adapter/{VERSION}"
@@ -589,6 +596,17 @@ class SpecoNRLClient:
         #   C)   no CORE source responded           -> recorderReachable=False
         #        collection is diagnostically UNREACHABLE. No new heartbeat.
         recorder_reachable = bool(core_succeeded)
+        # Error text can echo recorder response bodies; identity values
+        # must never reach logs, prints or collection-issue details.
+        identity_values = _identity_values(
+            {"recorder": recorder, "channels": channels, "storage": storage}
+        )
+        if identity_values:
+            for entry in (*errors, *optional_gaps):
+                if isinstance(entry.get("error"), str):
+                    entry["error"] = _scrub_identity_text(
+                        entry["error"], identity_values
+                    )
         return {
             "test": "PSOP Speco N8NRL read-only diagnosis", "adapterVersion": VERSION,
             "target": "NVR Speco", "host": self.host, "statusSource": "queryOnlineChlList",
@@ -752,6 +770,30 @@ def enrich_discovered_children(
                     enrichment.source
                     or enrichment.provider
                 )
+
+            # Device-reported identity persists only inside the
+            # organization (API delivery); it is never logged or printed.
+            # Malformed values are omitted, never repaired or inferred.
+            # public_dict() stays free of serial/MAC: apply directly here.
+            source = enrichment.source or enrichment.provider
+            serial = valid_serial_number(enrichment.serial)
+            if serial:
+                channel["serial"] = serial
+                channel["serialSource"] = source
+            mac = valid_mac_address(enrichment.mac)
+            if mac:
+                channel["mac"] = mac.lower()
+                channel["macSource"] = source
+            maker = meaningful_manufacturer(enrichment.maker)
+            if maker:
+                channel["cameraMaker"] = maker
+                if not meaningful_manufacturer(
+                    channel.get("manufacturerReported")
+                ) and not meaningful_manufacturer(
+                    channel.get("manufacturer")
+                ):
+                    channel["manufacturer"] = maker
+                    channel["manufacturerSource"] = "DEVICE_REPORT"
 
         elif enrichment.status == "CREDENTIAL_REQUIRED":
             summary["credentialRequired"] += 1
@@ -1072,15 +1114,17 @@ class PsopRecorderApiClient:
             ),
         }
 
-        # Whitelist only operational metadata. Do not send serial numbers,
-        # credentials, tokens or arbitrary raw recorder objects.
+        # Whitelist only operational metadata. Serial numbers and MAC
+        # addresses delivered by a source persist only inside the
+        # organization (this API) and are never logged or printed;
+        # credentials, tokens and arbitrary raw recorder objects are
+        # never sent.
         details = {
             key: value
             for key, value in details.items()
             if value is not None
         }
 
-        from recorder_inventory import projection
         inventory = projection(result)
         if inventory is not None:
             details["recorderInventory"] = inventory
@@ -1092,6 +1136,7 @@ class PsopRecorderApiClient:
             optional_gaps if isinstance(optional_gaps, list) else []
         )
 
+        identity_values = _identity_values(result)
         collection_issues: list[dict[str, Any]] = []
         for entry in errors:
             if isinstance(entry, dict):
@@ -1099,8 +1144,9 @@ class PsopRecorderApiClient:
                     {
                         "code": "COLLECTION_SOURCE_FAILED",
                         "source": "ADAPTER",
-                        "detail": (
-                            f"{entry.get('source')}: {entry.get('error')}"
+                        "detail": _scrub_identity_text(
+                            f"{entry.get('source')}: {entry.get('error')}",
+                            identity_values,
                         )[:500],
                     }
                 )
@@ -1110,8 +1156,9 @@ class PsopRecorderApiClient:
                     {
                         "code": "OPTIONAL_ENRICHMENT_UNAVAILABLE",
                         "source": "ADAPTER",
-                        "detail": (
-                            f"{entry.get('source')}: {entry.get('error')}"
+                        "detail": _scrub_identity_text(
+                            f"{entry.get('source')}: {entry.get('error')}",
+                            identity_values,
                         )[:500],
                     }
                 )
@@ -1165,6 +1212,25 @@ class PsopRecorderApiClient:
 
         if firmware:
             payload["firmware"] = firmware
+
+        # Recorder identity from queryBasicCfg (via _identity when local
+        # inventory collection is on). Brand may be inferred from the
+        # exact model and is labeled as such; serial/MAC are sent only
+        # when a source delivered a well-formed value, never inferred.
+        identity = manufacturer_identity({**recorder, "model": model})
+        if identity["manufacturer"]:
+            payload["manufacturer"] = identity["manufacturer"]
+        payload["manufacturerSource"] = identity["manufacturerSource"]
+        serial = valid_serial_number(
+            recorder.get("serial") or recorder.get("serialNumber")
+        )
+        if serial:
+            payload["serialNumber"] = serial
+        mac = valid_mac_address(
+            recorder.get("mac") or recorder.get("macAddress")
+        )
+        if mac:
+            payload["macAddress"] = mac
 
         return self._post("/telemetry/ingest", payload)
 
@@ -1331,6 +1397,24 @@ def build_psop_recorder_observations(
         firmware = channel.get("firmware")
         if isinstance(firmware, str) and firmware:
             observation["firmware"] = firmware
+
+        # Channel identity: brand from the recorder report, the device
+        # itself (enrichment), or labeled exact-model inference;
+        # serial/MAC only when a source delivered a well-formed value.
+        identity = manufacturer_identity(channel)
+        if identity["manufacturer"]:
+            observation["manufacturer"] = identity["manufacturer"]
+        observation["manufacturerSource"] = identity["manufacturerSource"]
+        serial = valid_serial_number(
+            channel.get("serial") or channel.get("serialNumber")
+        )
+        if serial:
+            observation["serialNumber"] = serial
+        mac = valid_mac_address(
+            channel.get("mac") or channel.get("macAddress")
+        )
+        if mac:
+            observation["macAddress"] = mac
 
         streams = channel.get("recordingStreams")
         if isinstance(streams, list) and streams:
@@ -1536,12 +1620,53 @@ def _collect_inventory(client):
     except (OSError, ValueError, TypeError):
         import sys
         print("Local inventory update failed", file=sys.stderr)
-    # Remove private identity before enrichment and API delivery.
-    for item in [data.get("recorder"), *data.get("channels", []),
-                 *(data.get("storage") or {}).get("disks", [])]:
-        if isinstance(item, dict):
-            item.pop("serial", None)
+    # Identity (serial/MAC) stays on the collection for enrichment and
+    # organization-scoped API delivery, where it persists only inside
+    # the organization. It must never be logged or printed; delivery
+    # projections validate it defensively and omit malformed values.
     return data
+
+
+def _identity_values(value, found=None):
+    """Serial/MAC string values anywhere in a collection result."""
+    if found is None:
+        found = set()
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in {"serial", "serialNumber", "mac", "macAddress"}:
+                if isinstance(item, str) and len(item.strip()) >= 3:
+                    found.add(item.strip())
+            else:
+                _identity_values(item, found)
+    elif isinstance(value, list):
+        for item in value:
+            _identity_values(item, found)
+    return found
+
+
+def _scrub_identity_text(text, values):
+    """Remove known serial/MAC values (any case) from free text."""
+    for value in values:
+        for variant in {value, value.upper(), value.lower()}:
+            text = text.replace(variant, "[identity]")
+    return text
+
+
+def _redacted_for_print(value, values=None):
+    """Deep copy without serial/MAC values, safe to print or log."""
+    if values is None:
+        values = _identity_values(value)
+    if isinstance(value, dict):
+        return {
+            key: _redacted_for_print(item, values)
+            for key, item in value.items()
+            if key not in {"serial", "serialNumber", "mac", "macAddress"}
+        }
+    if isinstance(value, list):
+        return [_redacted_for_print(item, values) for item in value]
+    if isinstance(value, str):
+        return _scrub_identity_text(value, values)
+    return value
 
 
 def _collect_and_enrich(
@@ -1896,7 +2021,7 @@ def main() -> int:
     if args.diagnose:
         print(
             json.dumps(
-                result,
+                _redacted_for_print(result),
                 indent=2,
                 sort_keys=True,
             )
@@ -1988,7 +2113,7 @@ def main() -> int:
         )
         return 7
 
-    summary = {
+    summary = _redacted_for_print({
         "test": "PSOP Speco N8NRL one-shot delivery",
         "target": "NVR Speco",
         "host": args.host,
@@ -2011,7 +2136,7 @@ def main() -> int:
             if delivery["recorderDelivered"]
             else "ERROR"
         ),
-    }
+    }, _identity_values(result))
 
     print(
         json.dumps(summary, indent=2, sort_keys=True)

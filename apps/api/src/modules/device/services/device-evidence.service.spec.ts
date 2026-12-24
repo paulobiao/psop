@@ -12,6 +12,9 @@ function createService(device: unknown = { id: 'device-1' }) {
       createMany: jest.fn().mockResolvedValue({ count: 1 }),
       findMany: jest.fn().mockResolvedValue([]),
     },
+    device: {
+      findMany: jest.fn().mockResolvedValue([]),
+    },
   };
   const devices = {
     findByIdWithSite: jest.fn().mockResolvedValue(device),
@@ -38,16 +41,31 @@ describe('DeviceEvidenceService', () => {
     });
 
     expect(prisma.evidenceRecord.createMany).toHaveBeenCalledWith({
-      data: [expect.objectContaining({
-        deviceId: 'device-1',
-        kind: 'OBSERVATION',
-        source: 'DEVICE',
-        confidence: 'OBSERVED',
-        level: 'E1_ENDPOINT_REACHABLE',
-        subject: 'device.telemetry',
-        sourceEventKey:
-          'device:device-1:telemetry:1788537600',
-      })],
+      data: [
+        expect.objectContaining({
+          deviceId: 'device-1',
+          kind: 'OBSERVATION',
+          source: 'DEVICE',
+          confidence: 'OBSERVED',
+          level: 'E1_ENDPOINT_REACHABLE',
+          subject: 'device.telemetry',
+          sourceEventKey:
+            'device:device-1:telemetry:1788537600',
+        }),
+        // A collected model is identity: change-only E2 evidence.
+        expect.objectContaining({
+          deviceId: 'device-1',
+          source: 'DEVICE',
+          confidence: 'OBSERVED',
+          level: 'E2_IDENTITY_OBSERVED',
+          subject: 'device.identity',
+          expiresAt: null,
+          payload: expect.objectContaining({
+            model: 'N8NRL',
+            serialDivergence: false,
+          }),
+        }),
+      ],
       skipDuplicates: true,
     });
   });
@@ -400,3 +418,163 @@ it.each(['identity_unverified', 'identity_mismatch'])(
       .toBe('E0_UNKNOWN');
   },
 );
+
+describe('collected identity evidence (E2)', () => {
+  const identityInput = {
+    timestamp: 1_788_537_600,
+    status: 'online',
+    manufacturer: 'Speco Technologies',
+    manufacturerSource: 'INFERRED_FROM_MODEL' as const,
+    serialNumber: 'COLLECTED-1',
+    macAddress: 'aa:bb:cc:dd:ee:ff',
+    model: 'N8NRL',
+    firmware: '1.0.0',
+  };
+
+  function identityRows(prisma: ReturnType<typeof createService>['prisma']) {
+    return prisma.evidenceRecord.createMany.mock.calls.flatMap(
+      ([batch]: [{ data: Record<string, unknown>[] }]) =>
+        batch.data.filter((row) => row.subject === 'device.identity'),
+    );
+  }
+
+  it('records inferred manufacturer labelled, MAC normalised, divergence flagged', async () => {
+    const { service, prisma } = createService();
+    await service.recordDirectTelemetry(
+      { id: 'recorder-1', deviceType: 'RECORDER', serialNumber: 'DECLARED-9' },
+      identityInput,
+    );
+    const rows = identityRows(prisma);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      deviceId: 'recorder-1',
+      observerDeviceId: null,
+      source: 'ADAPTER',
+      confidence: 'OBSERVED',
+      level: 'E2_IDENTITY_OBSERVED',
+      expiresAt: null,
+      payload: {
+        manufacturer: 'Speco Technologies',
+        // Inferred stays labelled inferred; never promoted to fact.
+        manufacturerSource: 'INFERRED_FROM_MODEL',
+        serialNumber: 'COLLECTED-1',
+        macAddress: 'AA:BB:CC:DD:EE:FF',
+        model: 'N8NRL',
+        firmware: '1.0.0',
+        serialDivergence: true,
+        declaredSerialNumber: 'DECLARED-9',
+      },
+    });
+    expect(rows[0].sourceEventKey).toMatch(
+      /^device:recorder-1:identity:[0-9a-f]{64}$/,
+    );
+    // Serial/MAC are not duplicated into the heartbeat payload.
+    const telemetry = prisma.evidenceRecord.createMany.mock.calls[0][0].data[0];
+    expect(JSON.stringify(telemetry.payload)).not.toContain('COLLECTED-1');
+    expect(JSON.stringify(telemetry.payload)).not.toContain('AA:BB');
+  });
+
+  it('dedupes an unchanged identity set and re-emits only on change', async () => {
+    const { service, prisma } = createService();
+    const device = {
+      id: 'recorder-1',
+      deviceType: 'RECORDER',
+      serialNumber: 'COLLECTED-1',
+    };
+    await service.recordDirectTelemetry(device, identityInput);
+    await service.recordDirectTelemetry(device, {
+      ...identityInput,
+      timestamp: identityInput.timestamp + 60,
+      macAddress: 'AA:BB:CC:DD:EE:FF',
+    });
+    await service.recordDirectTelemetry(device, {
+      ...identityInput,
+      timestamp: identityInput.timestamp + 120,
+      firmware: '1.0.1',
+    });
+    const keys = identityRows(prisma).map((row) => row.sourceEventKey);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+    // Matching declared serial: no divergence, no declared value echoed.
+    const payload = identityRows(prisma)[0].payload as Record<string, unknown>;
+    expect(payload.serialDivergence).toBe(false);
+    expect(payload).not.toHaveProperty('declaredSerialNumber');
+  });
+
+  it('emits no identity evidence when nothing was collected', async () => {
+    const { service, prisma } = createService();
+    await service.recordDirectTelemetry(
+      { id: 'device-1', deviceType: 'CAMERA' },
+      { timestamp: 1_788_537_600, status: 'online' },
+    );
+    expect(identityRows(prisma)).toHaveLength(0);
+  });
+
+  it('does not credit identity from an unidentified responder', async () => {
+    const { service, prisma } = createService();
+    await service.recordDirectTelemetry(
+      { id: 'recorder-1', deviceType: 'RECORDER' },
+      { ...identityInput, status: 'identity_mismatch' },
+    );
+    expect(identityRows(prisma)).toHaveLength(0);
+    expect(
+      prisma.evidenceRecord.createMany.mock.calls[0][0].data[0].level,
+    ).toBe('E0_UNKNOWN');
+  });
+
+  it('records observation identity with recorder as observer and flags divergence', async () => {
+    const { service, prisma } = createService();
+    prisma.device.findMany.mockResolvedValue([
+      { id: 'camera-1', serialNumber: 'DECLARED-CAM' },
+    ]);
+    await service.recordRecorderObservations('recorder-1', 1_788_537_600, [
+      {
+        deviceId: 'camera-1',
+        status: 'online',
+        channelNumber: 2,
+        manufacturer: 'Hikvision',
+        manufacturerSource: 'INFERRED_FROM_MODEL',
+        serialNumber: 'CAM-COLLECTED',
+        macAddress: 'aa:bb:cc:dd:ee:01',
+        model: 'DS-2CD2123G0-I',
+      },
+    ]);
+    // Declared lookup is scoped to children of the authenticated recorder.
+    expect(prisma.device.findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['camera-1'] }, gatewayDeviceId: 'recorder-1' },
+      select: { id: true, serialNumber: true },
+    });
+    const rows = identityRows(prisma);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      deviceId: 'camera-1',
+      observerDeviceId: 'recorder-1',
+      source: 'RECORDER',
+      level: 'E2_IDENTITY_OBSERVED',
+      payload: expect.objectContaining({
+        manufacturerSource: 'INFERRED_FROM_MODEL',
+        macAddress: 'AA:BB:CC:DD:EE:01',
+        serialDivergence: true,
+        declaredSerialNumber: 'DECLARED-CAM',
+      }),
+    });
+    expect(rows[0].sourceEventKey).toMatch(
+      /^recorder:recorder-1:camera-1:identity:[0-9a-f]{64}$/,
+    );
+    // Channel heartbeat payload carries no serial/MAC/manufacturer copy.
+    const channel = prisma.evidenceRecord.createMany.mock.calls[0][0].data[0];
+    expect(channel.subject).toBe('recorder.channel');
+    expect(JSON.stringify(channel.payload)).not.toContain('CAM-COLLECTED');
+    expect(JSON.stringify(channel.payload)).not.toContain('AA:BB');
+    expect(channel.payload).not.toHaveProperty('manufacturer');
+  });
+
+  it('skips the declared lookup when no serial was collected', async () => {
+    const { service, prisma } = createService();
+    await service.recordRecorderObservations('recorder-1', 1_788_537_600, [
+      { deviceId: 'camera-1', status: 'online', model: 'DS-2CD2123G0-I' },
+    ]);
+    expect(prisma.device.findMany).not.toHaveBeenCalled();
+    expect(identityRows(prisma)).toHaveLength(1);
+  });
+});

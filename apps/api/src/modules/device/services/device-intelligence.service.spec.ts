@@ -782,3 +782,169 @@ describe('DeviceIntelligenceService', () => {
     ).toBe(true);
   });
 });
+
+describe('DeviceIntelligenceService collected identity', () => {
+  const observedAt = '2026-08-30T12:00:00.000Z';
+
+  it('prefers collected identity, labels inferred manufacturer, flags serial divergence', async () => {
+    const { service } = createService({
+      deviceRow: device({
+        id: 'nvr-1',
+        deviceType: 'RECORDER',
+        manufacturer: 'Declared Brand',
+        serialNumber: 'DECLARED-9',
+      }),
+      operational: operational(),
+      telemetrySnapshot: {
+        deviceId: 'nvr-1',
+        observedAt: new Date(observedAt),
+        receivedAt: new Date('2026-08-30T12:00:01.000Z'),
+        model: 'N8NRL',
+        firmware: '1.0.0',
+        manufacturer: 'Speco Technologies',
+        manufacturerSource: 'INFERRED_FROM_MODEL',
+        serialNumber: 'COLLECTED-1',
+        macAddress: 'AA:BB:CC:DD:EE:FF',
+        details: null,
+      },
+    });
+
+    const result = await service.getIntelligence('nvr-1', 'org-1');
+
+    expect(result.identity.manufacturer).toEqual({
+      value: 'Speco Technologies',
+      source: 'ADAPTER',
+      // Inferred from the model catalog: labelled, never observed fact.
+      confidence: 'INFERRED',
+      observerDeviceId: null,
+      observedAt,
+    });
+    expect(result.identity.manufacturerSource).toBe('INFERRED_FROM_MODEL');
+    expect(result.identity.serialNumber).toEqual({
+      value: 'COLLECTED-1',
+      source: 'ADAPTER',
+      confidence: 'OBSERVED',
+      observerDeviceId: null,
+      observedAt,
+    });
+    // Divergence only signals; declared inventory is not overwritten.
+    expect(result.identity.serialDivergence).toBe(true);
+    expect(result.network.macAddress).toEqual({
+      value: 'AA:BB:CC:DD:EE:FF',
+      source: 'ADAPTER',
+      confidence: 'OBSERVED',
+      observerDeviceId: null,
+      observedAt,
+    });
+    expect(
+      result.limitations.some((line) => line.includes('inferred')),
+    ).toBe(true);
+    expect(
+      result.limitations.some((line) => line.includes('MAC address')),
+    ).toBe(false);
+  });
+
+  it('falls back to declared identity labelled DECLARED when nothing was collected', async () => {
+    const { service } = createService({
+      deviceRow: device({
+        id: 'nvr-1',
+        deviceType: 'RECORDER',
+        manufacturer: 'Speco',
+        serialNumber: 'DECLARED-9',
+      }),
+      operational: operational(),
+      telemetrySnapshot: {
+        deviceId: 'nvr-1',
+        observedAt: new Date(observedAt),
+        receivedAt: new Date('2026-08-30T12:00:01.000Z'),
+        model: null,
+        firmware: null,
+        manufacturer: null,
+        manufacturerSource: null,
+        serialNumber: null,
+        macAddress: null,
+        details: null,
+      },
+    });
+
+    const result = await service.getIntelligence('nvr-1', 'org-1');
+
+    expect(result.identity.manufacturer).toMatchObject({
+      value: 'Speco',
+      source: 'INVENTORY',
+      confidence: 'DECLARED',
+    });
+    expect(result.identity.manufacturerSource).toBeNull();
+    expect(result.identity.serialNumber).toMatchObject({
+      value: 'DECLARED-9',
+      confidence: 'DECLARED',
+    });
+    expect(result.identity.serialDivergence).toBe(false);
+    expect(result.network.macAddress.value).toBeNull();
+  });
+
+  it('uses recorder-observed identity for a VIA_GATEWAY camera, inferred stays INFERRED', async () => {
+    const { service } = createService({
+      deviceRow: device({
+        id: 'cam-1',
+        monitoringMode: 'VIA_GATEWAY',
+        gatewayDeviceId: 'nvr-1',
+        manufacturer: 'Declared Brand',
+        serialNumber: 'cam-collected',
+      }),
+      operational: operational({
+        monitoring: {
+          source: 'RECORDER_OBSERVED',
+          individualVerification: 'RECORDER_VERIFIED',
+          observerDeviceId: 'nvr-1',
+        },
+      }),
+      observationSnapshot: {
+        deviceId: 'cam-1',
+        recorderDeviceId: 'nvr-1',
+        observedAt: new Date(observedAt),
+        receivedAt: new Date('2026-08-30T12:00:01.000Z'),
+        reportedStatus: 'online',
+        channelId: null,
+        channelNumber: 1,
+        poePort: 1,
+        poePowerW: null,
+        recordingStatus: null,
+        protocol: 'ONVIF',
+        bitrateKbps: null,
+        resolution: null,
+        frameRate: null,
+        model: 'DS-2CD2123G0-I',
+        firmware: null,
+        manufacturer: 'Hikvision',
+        manufacturerSource: 'INFERRED_FROM_MODEL',
+        serialNumber: 'CAM-COLLECTED',
+        macAddress: 'AA:BB:CC:DD:EE:01',
+      },
+      observerRow: { id: 'nvr-1', name: 'NVR Speco' },
+    });
+
+    const result = await service.getIntelligence('cam-1', 'org-1');
+
+    // Even on a recorder-verified channel, an inferred brand is INFERRED.
+    expect(result.identity.manufacturer).toMatchObject({
+      value: 'Hikvision',
+      source: 'RECORDER',
+      confidence: 'INFERRED',
+      observerDeviceId: 'nvr-1',
+    });
+    expect(result.identity.serialNumber).toMatchObject({
+      value: 'CAM-COLLECTED',
+      source: 'RECORDER',
+      confidence: 'VERIFIED',
+      observerDeviceId: 'nvr-1',
+    });
+    // Case-only difference from the declared serial is not divergence.
+    expect(result.identity.serialDivergence).toBe(false);
+    expect(result.network.macAddress).toMatchObject({
+      value: 'AA:BB:CC:DD:EE:01',
+      source: 'RECORDER',
+      observerDeviceId: 'nvr-1',
+    });
+  });
+});

@@ -259,6 +259,16 @@ model DeviceTelemetrySnapshot {
   uptimeSeconds  Int?     @map("uptime_seconds")
   model          String?
   firmware       String?
+  // Collected identity (equipment/adapter-reported), never operator-declared.
+  // manufacturerSource is a validated string (RECORDER_REPORT |
+  // INFERRED_FROM_MODEL | DEVICE_REPORT | UNKNOWN); an inferred manufacturer
+  // stays labelled inferred and is never promoted to fact. Serial/MAC stay
+  // inside the organization: never logged, never exposed externally, and the
+  // serial is deliberately not a unique key.
+  manufacturer       String?
+  manufacturerSource String? @map("manufacturer_source")
+  serialNumber       String? @map("serial_number")
+  macAddress         String? @map("mac_address")
   details        Json?
   collectionState  String? @map("collection_state")
   collectionIssues Json?   @map("collection_issues")
@@ -289,6 +299,12 @@ model RecorderObservationSnapshot {
   frameRate        Int?     @map("frame_rate")
   model            String?
   firmware         String?
+  // Collected identity reported for this channel (see
+  // DeviceTelemetrySnapshot). Same labelling/privacy rules apply.
+  manufacturer       String?
+  manufacturerSource String?  @map("manufacturer_source")
+  serialNumber       String?  @map("serial_number")
+  macAddress         String?  @map("mac_address")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
 
