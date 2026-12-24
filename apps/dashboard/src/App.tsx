@@ -15,6 +15,7 @@ import { useAuthUser } from './AuthGate';
 import { Fleet, Incidents, Priorities, Rail, Sidebar, Topbar, Topology, type FleetSort, type FleetStateFilter, type NavActions } from './components/lovable/LovableShell';
 import type { ConnectivityState, OperationsOverview, Site } from './types';
 import GlobeOverview from './GlobeOverview';
+import './globe.css';
 import { buildGlobeSites, sitesFromOverview, summaryForSite } from './globeSites';
 import { collectionIssueDetails, fleetCondition, fleetSealReasons, uniqueDeviceCount } from './fleetCondition';
 
@@ -54,6 +55,10 @@ export default function App() {
   const [sites, setSites] = useState<Site[]>([]);
   const [layer, setLayer] = useState<'globe' | 'site'>('globe');
   const [selectedSiteId, setSelectedSiteId] = useState<string | null>(null);
+
+  // Layer changes start at the top, so the back-to-globe bar is never
+  // left above the fold after the dive animation.
+  useEffect(() => { window.scrollTo({ top: 0 }); }, [layer]);
 
   const loadOverview = useCallback(async (silent = false) => {
     const controller = new AbortController();
@@ -135,7 +140,10 @@ export default function App() {
         <GlobeOverview sites={buildGlobeSites(sites, overview)} onOpen={(siteId) => { setSelectedSiteId(siteId); setFleetSite(siteId); setLayer('site'); }} />
       )}
       {overview && layer === 'site' && siteSummary && <>
-        <button type="button" className="globe-back" onClick={() => setLayer('globe')}>← All sites</button>
+        <div className="globe-back-bar">
+          <button type="button" className="globe-back" onClick={() => setLayer('globe')} aria-label="Back to all sites globe">← All sites / Globe</button>
+          <span className="globe-back-hint">Back to the globe to choose another site</span>
+        </div>
         <Topbar summary={siteSummary} siteName={selectedSite?.name ?? 'All monitored sites'} siteCode={selectedSite?.code ?? 'FLEET'} generatedAt={overview.generatedAt} healthLabel={healthLabel} healthTone={healthTone} sealReasons={fleetSealReasons(siteSummary, siteFleet)} sealDetail={collectionIssueDetails(siteFleet).join('; ')} uniqueDevices={uniqueDeviceCount(siteFleet.map(x=>x.device.id), siteManaged.map(x=>x.device.id))} refreshing={refreshing} evaluating={evaluating} canEvaluate={authUser.role !== 'VIEWER'} onRefresh={() => void loadOverview(true)} onEvaluate={evaluate} />
         <div className="space-y-5 p-5">
           <Priorities summary={siteSummary} collectionDetails={collectionIssueDetails(siteFleet)} selected={fleetState} onSelect={setFleetState} onAlerts={() => setAlertManagementOpen(true)} />
