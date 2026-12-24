@@ -27,15 +27,15 @@ export default function SpecoDiscovery({ sites, devices, disabled, initialSite, 
     const form = event.currentTarget;
     const data = new FormData(form);
     const field = (name: string) => String(data.get(name) ?? '');
-    const serial = field('serial').trim();
+    const serial = field('speco-recorder-serial').trim();
     const siteId = field('site');
     form.querySelector<HTMLInputElement>('input[type=password]')!.value = '';
     setBusy(true);
     setResult(null);
     setError('');
     try {
-      const response = await discoverSpeco({ siteId, serial, username: field('user').trim(),
-        password: field('password'), port: Number(field('port')) });
+      const response = await discoverSpeco({ siteId, serial, username: field('speco-recorder-user').trim(),
+        password: field('speco-recorder-secret'), port: Number(field('speco-recorder-port')) });
       setResult({ siteId, report: verifiedPreview(response.report, serial), existing: response.existing });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to read inventory.');
@@ -59,10 +59,10 @@ export default function SpecoDiscovery({ sites, devices, disabled, initialSite, 
             <option value="">Select a site</option>
             {sites.map(s => <option key={s.id} value={s.id}>{s.name} ({s.code})</option>)}
           </select></label>
-          <label>Recorder serial<input name="serial" required maxLength={96} spellCheck={false} /></label>
-          <label>HTTP port<input name="port" type="number" min={1} max={65535} defaultValue={80} required /></label>
-          <label>Read-only user<input name="user" required maxLength={64} autoCapitalize="none" /></label>
-          <label>Recorder password<input name="password" type="password" required autoComplete="off" /></label>
+          <label>Recorder serial<input name="speco-recorder-serial" autoComplete="off" data-lpignore="true" data-1p-ignore required maxLength={96} spellCheck={false} /></label>
+          <label>HTTP port<input name="speco-recorder-port" autoComplete="off" type="number" min={1} max={65535} defaultValue={80} required /></label>
+          <label>Read-only user<input name="speco-recorder-user" required maxLength={64} autoCapitalize="none" autoComplete="off" data-lpignore="true" data-1p-ignore placeholder="Read-only recorder user" /></label>
+          <label>Recorder password<input name="speco-recorder-secret" type="password" required autoComplete="new-password" data-lpignore="true" data-1p-ignore placeholder="Recorder password (one read only)" /></label>
           <button type="submit">{busy ? 'Reading inventory…' : 'Discover channels & disks'}</button>
         </fieldset>
         {error && <p role="alert">{error}</p>}

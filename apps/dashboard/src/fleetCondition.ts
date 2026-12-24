@@ -34,3 +34,25 @@ export function fleetCondition(summary: OperationsSummary): {
   }
   return { label: 'All systems operational', tone: 'healthy' };
 }
+
+/** Fleet devices that are neither a topology gateway nor a managed child
+ * (e.g. a freshly registered DIRECT recorder) still need their own node. */
+export function standaloneFleetIds(fleetIds: string[], gatewayIds: string[], managedIds: string[]): string[] {
+  const shown = new Set([...gatewayIds, ...managedIds]);
+  return fleetIds.filter(id => !shown.has(id));
+}
+
+/** Human-readable reasons behind the fleet seal, so seal, cards and
+ * topology always tell the same story. Ceiling devices never block. */
+export function fleetConditionReasons(summary: OperationsSummary): string[] {
+  const reasons: string[] = [];
+  if (summary.offline > 0) reasons.push(`${summary.offline} offline`);
+  if (summary.criticalAlerts > 0) reasons.push(`${summary.criticalAlerts} critical alerts`);
+  if (summary.degraded > 0) reasons.push(`${summary.degraded} degraded`);
+  if (summary.warningAlerts > 0) reasons.push(`${summary.warningAlerts} warning alerts`);
+  if (summary.neverSeen > 0) reasons.push(`${summary.neverSeen} never seen`);
+  if (summary.unknown > 0) reasons.push(`${summary.unknown} unknown`);
+  if (summary.unverifiedManaged > 0) reasons.push(`${summary.unverifiedManaged} unverified`);
+  if (summary.collectionIssues > 0) reasons.push(`${summary.collectionIssues} collection issues`);
+  return reasons;
+}

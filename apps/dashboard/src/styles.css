@@ -1299,6 +1299,9 @@ tbody tr:hover {
 }
 
 .inventory-modal {
+  /* lovable.css (imported later) redefines --muted as a dark background
+     shade; inside Asset Management it is secondary TEXT and must read. */
+  --muted: #a9c0d6;
   width: min(1480px, 100%);
   max-height: calc(100vh - 56px);
   overflow-y: auto;
@@ -1459,8 +1462,11 @@ tbody tr:hover {
 .inventory-device__identity small,
 .inventory-device__site small {
   margin-top: 4px;
-  color: var(--muted);
-  font-size: 11px;
+  /* lovable.css redefines --muted as a dark background shade; identity
+     provenance text must stay readable, so use the text token. */
+  color: #a9c0d6;
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .inventory-status {

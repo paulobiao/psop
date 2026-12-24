@@ -37,9 +37,9 @@ export default function IntelbrasDiscovery({ sites, devices, disabled, initialSi
     setResult(null);
     setError('');
     try {
-      const response = await discoverIntelbras({ siteId, host: field('host').trim(),
-        username: field('user').trim(), password: field('password'),
-        port: Number(field('port')) });
+      const response = await discoverIntelbras({ siteId, host: field('intelbras-recorder-address').trim(),
+        username: field('intelbras-recorder-user').trim(), password: field('intelbras-recorder-secret'),
+        port: Number(field('intelbras-recorder-port')) });
       setResult({ siteId, report: discoveredPreview(response.report) });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to read inventory.');
@@ -65,11 +65,11 @@ export default function IntelbrasDiscovery({ sites, devices, disabled, initialSi
             <option value="">Select a site</option>
             {sites.map(s => <option key={s.id} value={s.id}>{s.name} ({s.code})</option>)}
           </select></label>
-          <label>Recorder address (local network)<input name="host" required
-            pattern="(?:\d{1,3}\.){3}\d{1,3}" placeholder="192.168.0.20" spellCheck={false} /></label>
-          <label>HTTP port<input name="port" type="number" min={1} max={65535} defaultValue={80} required /></label>
-          <label>Read-only user<input name="user" required maxLength={64} autoCapitalize="none" /></label>
-          <label>Recorder password<input name="password" type="password" required autoComplete="off" /></label>
+          <label>Recorder address (local network)<input name="intelbras-recorder-address" autoComplete="off" data-lpignore="true" data-1p-ignore required
+            pattern="(?:\d{1,3}\.){3}\d{1,3}" placeholder="Recorder IP on the local network" spellCheck={false} /></label>
+          <label>HTTP port<input name="intelbras-recorder-port" autoComplete="off" type="number" min={1} max={65535} defaultValue={80} required /></label>
+          <label>Read-only user<input name="intelbras-recorder-user" required maxLength={64} autoCapitalize="none" autoComplete="off" data-lpignore="true" data-1p-ignore placeholder="Read-only recorder user" /></label>
+          <label>Recorder password<input name="intelbras-recorder-secret" type="password" required autoComplete="new-password" data-lpignore="true" data-1p-ignore placeholder="Recorder password (one read only)" /></label>
           <button type="submit">{busy ? 'Reading inventory…' : 'Discover identity, channels & disks'}</button>
         </fieldset>
         {error && <p role="alert">{error}</p>}

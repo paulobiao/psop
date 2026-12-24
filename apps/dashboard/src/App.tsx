@@ -120,7 +120,7 @@ export default function App() {
           <Priorities summary={overview.summary} selected={fleetState} onSelect={setFleetState} onAlerts={() => setAlertManagementOpen(true)} />
           <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
             <div className="space-y-5">
-              <Topology fleet={overview.fleet} managed={overview.gatewayManaged} onSelect={setSelectedDeviceId} />
+              <Topology fleet={overview.fleet} managed={overview.gatewayManaged} summary={overview.summary} onSelect={setSelectedDeviceId} />
               <Fleet items={filteredFleet} total={overview.fleet.length} managed={overview.gatewayManaged} search={fleetSearch} site={fleetSite} state={fleetState} sort={fleetSort} sites={fleetSites} hasFilters={hasFleetFilters} onSearch={setFleetSearch} onSite={setFleetSite} onState={setFleetState} onSort={setFleetSort} onClear={clearFilters} onSelect={setSelectedDeviceId} />
               <Incidents items={overview.recentIncidents ?? []} onOpen={() => setIncidentHistoryOpen(true)} />
             </div>
