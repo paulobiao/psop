@@ -40,6 +40,28 @@ test('rejects malformed, ambiguous or unavailable reports', () => {
     { disks: null }, { observedAtEpoch: -1 }]) assert.throws(() => read(input));
 });
 
+import { discoveredPreview } from '../src/recorderReport.ts';
+test('intelbras discovery needs no typed serial and keeps credentials out', () => {
+  const report = discoveredPreview({
+    schema: 'psop.inventory.v1', source: 'INTELBRAS_CGI_REPORT', reachable: true,
+    observedAtEpoch: 1797811065,
+    recorder: { serial: 'ABC123456789', model: 'MHDX-0000', manufacturer: 'Intelbras',
+      manufacturerSource: 'RECORDER_REPORT', firmware: '4.0', host: '192.168.0.20',
+      password: 'omit-me' },
+    channels: [{ channelNumber: 1, name: 'Entrada', online: null }],
+    storageState: 'REPORTED',
+    disks: [{ model: 'ST1000', sizeRaw: '1000', freeSpaceRaw: '250' }],
+  });
+  assert.equal(report.recorder.manufacturer, 'Intelbras');
+  assert.equal(report.channels[0].state, 'Unknown');
+  assert.equal(report.disks[0].used, '75.0%');
+  const draft = recorderDraft(report, []);
+  assert.equal(draft.manufacturer, 'Intelbras');
+  assert.equal(draft.serialNumber, 'ABC123456789');
+  assert.equal(draft.ipAddress, '192.168.0.20');
+  assert.ok(!JSON.stringify(report).includes('omit-me'));
+});
+
 import { verifiedPreview } from '../src/recorderReport.ts';
 test('discovery checks serial before filling and keeps credentials out', () => {
   const report = verifiedPreview(sample, ' lab123 ');

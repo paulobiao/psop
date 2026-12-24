@@ -33,7 +33,8 @@ function identity(item: Record<string, unknown>) {
 export function parseReport(raw: string) {
   const report = row(JSON.parse(raw));
   if (report.schema !== 'psop.inventory.v1' ||
-      report.source !== 'SPECO_NVR_REPORT' || report.reachable !== true) invalid();
+      !['SPECO_NVR_REPORT', 'INTELBRAS_CGI_REPORT'].includes(String(report.source)) ||
+      report.reachable !== true) invalid();
   const epoch = report.observedAtEpoch;
   if (typeof epoch !== 'number' || !Number.isSafeInteger(epoch) ||
       epoch <= 0 || epoch > 253402300799) invalid();
@@ -56,8 +57,9 @@ export function parseReport(raw: string) {
       recording: label(c.recordingAvailability) };
   });
   const disks = assets(report.disks).map(d => {
-    const size = d.sizeRaw;
-    const free = d.freeSpaceRaw;
+    const numeric = (v: unknown) => typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : v;
+    const size = numeric(d.sizeRaw);
+    const free = numeric(d.freeSpaceRaw);
     const used = typeof size === 'number' && Number.isFinite(size) && size > 0 &&
       typeof free === 'number' && free >= 0 && free <= size
       ? (100 * (1 - free / size)).toFixed(1) + '%' : 'Unknown';
@@ -89,4 +91,9 @@ export function verifiedPreview(raw: unknown, expected: string) {
   const report = parseReport(JSON.stringify(raw));
   if (report.recorder.serial.toUpperCase() !== expected.trim().toUpperCase()) invalid();
   return report;
+}
+
+/** Intelbras discovery: identity comes from the equipment, never typed. */
+export function discoveredPreview(raw: unknown) {
+  return parseReport(JSON.stringify(raw));
 }

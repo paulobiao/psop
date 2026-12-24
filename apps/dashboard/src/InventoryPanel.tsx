@@ -1,4 +1,5 @@
 import SpecoDiscovery from './SpecoDiscovery';
+import IntelbrasDiscovery from './IntelbrasDiscovery';
 import LiveRecorderInventory from './LiveRecorderInventory';
 import RecorderReview from './RecorderReview';
 import {
@@ -715,6 +716,19 @@ export default function InventoryPanel({
               </form>
 
               <SpecoDiscovery
+                sites={sites}
+                devices={devices}
+                disabled={loading || submitting !== null}
+                initialSite={deviceForm.siteId}
+                onFill={draft => {
+                  setDeviceForm({ ...draft, verificationCeiling: 'NONE', ceilingReason: '' });
+                  setCollectedIdentity(true);
+                  setError(null);
+                  setSuccess('Review the recorder details below and select Register device.');
+                }}
+              />
+
+              <IntelbrasDiscovery
                 sites={sites}
                 devices={devices}
                 disabled={loading || submitting !== null}

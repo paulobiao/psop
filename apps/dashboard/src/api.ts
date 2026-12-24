@@ -709,16 +709,27 @@ export function retryNotificationDelivery(
   );
 }
 
-export function discoverSpeco(input: {
-  siteId: string; serial: string; port: number; username: string; password: string;
-}) {
+function localDiscovery(path: string, input: object) {
   const url = new URL(apiBaseUrl, window.location.href);
   if (!['localhost', '127.0.0.1'].includes(url.hostname) ||
       !['3100', '5173'].includes(url.port) ||
       !['localhost', '127.0.0.1'].includes(window.location.hostname)) {
     throw new Error('Open the local PSOP dashboard to use discovery.');
   }
-  return requestJson<{ report: unknown; existing: boolean }>('/devices/discovery/speco', {
+  return requestJson<{ report: unknown; existing: boolean }>(path, {
     method: 'POST', body: JSON.stringify(input), redirect: 'error', cache: 'no-store',
   }, undefined, false);
+}
+
+export function discoverSpeco(input: {
+  siteId: string; serial: string; port: number; username: string; password: string;
+}) {
+  return localDiscovery('/devices/discovery/speco', input);
+}
+
+/** Connection basics only — identity is discovered from the equipment. */
+export function discoverIntelbras(input: {
+  siteId: string; host: string; port: number; username: string; password: string;
+}) {
+  return localDiscovery('/devices/discovery/intelbras', input);
 }
