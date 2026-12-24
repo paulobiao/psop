@@ -116,6 +116,57 @@ def _index_count(text, pattern):
                 (re.match(pattern, k) for k in parse_kv(text)) if m})
 
 
+def _allowed_host(host):
+    """Private LAN address, or loopback for the local mock DVR lab.
+
+    Either way the address must be the one configured locally and match
+    the request exactly; loopback only ever reaches this same machine.
+    """
+    return host.is_loopback or any(
+        host in ipaddress.ip_network(n) for n in _PRIVATE)
+
+
+def collect_snapshot(host, port, username, password, transport=None,
+                     guard_dir=None, now=None):
+    """One read-only CGI collection. Shared by preview and collector.
+
+    Returns ``{'report', 'missing', 'error'}``: ``report`` is the
+    psop.inventory.v1 snapshot (or None), ``missing`` lists endpoint
+    names that did not answer, ``error`` is a generic code or None.
+    A login failure starts the cooldown and is never retried here.
+    """
+    now = time.time() if now is None else now
+    guard_dir = guard_dir or Path.home() / '.psop' / 'intelbras-cooldown'
+    if _cooldown_active(guard_dir, str(host), now):
+        return {'report': None, 'missing': [], 'error': 'LOCKED'}
+    fetch = transport or _digest_transport(str(host), port, username, password)
+    responses, missing = {}, []
+    for name, path in ENDPOINTS.items():
+        try:
+            status, text = fetch(path)
+        except IntelbrasAuthError as exc:
+            _start_cooldown(guard_dir, str(host), now)
+            return {'report': None, 'missing': missing,
+                    'error': 'LOCKED' if exc.locked else 'LOGIN'}
+        except (OSError, ValueError):
+            status, text = 0, ''
+        if status == 200 and text.strip():
+            responses[name] = text
+        else:
+            missing.append(name)
+    if (_index_count(responses.get('configManager.ChannelTitle', ''),
+                     r'table\.ChannelTitle\[(\d+)\]\.') > 128
+            or _index_count(responses.get('storageDevice.getDeviceAllInfo', ''),
+                            r'(?:list|table\.Storage)\[(\d+)\]\.') > 32):
+        return {'report': None, 'missing': missing, 'error': 'INCOMPLETE'}
+    if not responses:
+        return {'report': None, 'missing': missing, 'error': 'UNREACHABLE'}
+    report = snapshot(responses, observed_at_epoch=int(now))
+    report['reachable'] = True
+    report['recorder']['host'] = str(host)
+    return {'report': report, 'missing': missing, 'error': None}
+
+
 def preview(req, config, transport=None, guard_dir=None, now=None):
     now = time.time() if now is None else now
     site = config.get('PSOP_DISCOVERY_SITE_ID')
@@ -127,7 +178,7 @@ def preview(req, config, transport=None, guard_dir=None, now=None):
         port = int(config.get('PSOP_INTELBRAS_PORT', '80'))
     except ValueError:
         return {'error': 'TARGET'}
-    if (not any(host in ipaddress.ip_network(n) for n in _PRIVATE)
+    if (not _allowed_host(host)
             or str(req.get('host') or '').strip() != str(host)
             or req.get('port') != port):
         return {'error': 'TARGET'}
@@ -135,33 +186,17 @@ def preview(req, config, transport=None, guard_dir=None, now=None):
     password = req.get('password') or ''
     if not (1 <= len(username) <= 64 and 1 <= len(password) <= 64):
         return {'error': 'LOGIN'}
-    guard_dir = guard_dir or Path.home() / '.psop' / 'intelbras-cooldown'
-    if _cooldown_active(guard_dir, str(host), now):
-        return {'error': 'LOCKED'}
-    fetch = transport or _digest_transport(str(host), port, username, password)
-    responses = {}
-    for name, path in ENDPOINTS.items():
-        try:
-            status, text = fetch(path)
-        except IntelbrasAuthError as exc:
-            _start_cooldown(guard_dir, str(host), now)
-            return {'error': 'LOCKED' if exc.locked else 'LOGIN'}
-        except (OSError, ValueError):
-            status, text = 0, ''
-        if status == 200 and text.strip():
-            responses[name] = text
-        elif name in CORE:
-            return {'error': 'INCOMPLETE'}
-    if (_index_count(responses['configManager.ChannelTitle'],
-                     r'table\.ChannelTitle\[(\d+)\]\.') > 128
-            or _index_count(responses.get('storageDevice.getDeviceAllInfo', ''),
-                            r'(?:list|table\.Storage)\[(\d+)\]\.') > 32):
+    result = collect_snapshot(host, port, username, password,
+                              transport=transport, guard_dir=guard_dir,
+                              now=now)
+    if result['error']:
+        return {'error': 'INCOMPLETE' if result['error'] == 'UNREACHABLE'
+                else result['error']}
+    if any(name in result['missing'] for name in CORE):
         return {'error': 'INCOMPLETE'}
-    report = snapshot(responses, observed_at_epoch=int(now))
+    report = result['report']
     if not report['recorder'].get('serial'):
         return {'error': 'INCOMPLETE'}
-    report['reachable'] = True
-    report['recorder']['host'] = str(host)
     return {'report': report, 'existing': False}
 
 
