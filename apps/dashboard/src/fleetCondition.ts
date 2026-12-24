@@ -47,9 +47,9 @@ export function standaloneFleetIds(fleetIds: string[], gatewayIds: string[], man
 export function fleetConditionReasons(summary: OperationsSummary): string[] {
   const reasons: string[] = [];
   if (summary.offline > 0) reasons.push(`${summary.offline} offline`);
-  if (summary.criticalAlerts > 0) reasons.push(`${summary.criticalAlerts} critical alerts`);
+  if (summary.criticalAlerts > 0) reasons.push(`${summary.criticalAlerts} critical alert${summary.criticalAlerts>1?'s':''}`);
   if (summary.degraded > 0) reasons.push(`${summary.degraded} degraded`);
-  if (summary.warningAlerts > 0) reasons.push(`${summary.warningAlerts} warning alerts`);
+  if (summary.warningAlerts > 0) reasons.push(`${summary.warningAlerts} warning alert${summary.warningAlerts>1?'s':''}`);
   if (summary.neverSeen > 0) reasons.push(`${summary.neverSeen} never seen`);
   if (summary.unknown > 0) reasons.push(`${summary.unknown} unknown`);
   if (summary.unverifiedManaged > 0) reasons.push(`${summary.unverifiedManaged} unverified`);
@@ -64,17 +64,26 @@ const collectionIssueLabel = (code: string): string =>
 
 /** Per-device collection gaps, named, so the seal never hides behind a count. */
 export function collectionIssueDetails(fleet: Pick<FleetDevice, 'device' | 'collection'>[]): string[] {
-  return fleet.flatMap(item => (item.collection?.issues ?? []).map(issue =>
-    `${item.device.name}: ${collectionIssueLabel(issue.code)}`));
+  // One line per device+code: a recorder repeating the same gap for every
+  // channel must not turn the seal into a wall of identical text.
+  return [...new Set(fleet.flatMap(item => (item.collection?.issues ?? []).map(issue =>
+    `${item.device.name}: ${collectionIssueLabel(issue.code)}`)))];
+}
+
+export function collectionIssueDeviceCount(fleet: Pick<FleetDevice, 'device' | 'collection'>[]): number {
+  return new Set(fleet.filter(item => (item.collection?.issues ?? []).length > 0)
+    .map(item => item.device.name)).size;
 }
 
 /** Seal reasons with collection gaps expanded per device when known. */
 export function fleetSealReasons(summary: OperationsSummary, fleet: Pick<FleetDevice, 'device' | 'collection'>[] = []): string[] {
-  const details = collectionIssueDetails(fleet);
-  return fleetConditionReasons(summary).flatMap(reason =>
-    reason.endsWith('collection issues') && details.length > 0
-      ? [`collection incomplete (${details.join('; ')})`]
-      : [reason]);
+  // Short seal line only; per-device detail lives in the tooltip/card so the
+  // header stays one readable sentence, never a paragraph.
+  const devices = collectionIssueDeviceCount(fleet) || summary.collectionIssues;
+  return fleetConditionReasons(summary).map(reason =>
+    reason.endsWith('collection issues')
+      ? `collection incomplete on ${devices} device${devices > 1 ? 's' : ''}`
+      : reason);
 }
 
 /** Monitored rows and gateway-managed overlap; topology shows unique devices. */

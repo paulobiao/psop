@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { collectionIssueDetails, fleetCondition, fleetConditionReasons, fleetSealReasons, managedDeviceState, needsVerificationCount, standaloneFleetIds, uniqueDeviceCount } from '../src/fleetCondition.ts';
+import { collectionIssueDetails, collectionIssueDeviceCount, fleetCondition, fleetConditionReasons, fleetSealReasons, managedDeviceState, needsVerificationCount, standaloneFleetIds, uniqueDeviceCount } from '../src/fleetCondition.ts';
 
 const summary = (overrides = {}) => ({
   sites: 1, cameras: 5, gatewayManaged: 4, unverifiedManaged: 0, ceilingManaged: 0,
@@ -47,9 +47,13 @@ test('ceiling devices do not block; collection issues are a visible reason', () 
   assert.deepEqual(fleetConditionReasons(summary()), []);
 });
 
-test('seal reasons name the device behind collection gaps', () => {
+test('collection details dedupe per device and seal line stays short', () => {
+  // Print case: Speco repeats the same gap 3x, Lorex once -> 2 devices.
   const fleet = [
-    { device: { name: 'NVR Speco' }, collection: { state: 'PARTIAL', issues: [{ code: 'OPTIONAL_ENRICHMENT_UNAVAILABLE' }] } },
+    { device: { name: 'NVR Speco' }, collection: { state: 'PARTIAL', issues: [
+      { code: 'OPTIONAL_ENRICHMENT_UNAVAILABLE' },
+      { code: 'OPTIONAL_ENRICHMENT_UNAVAILABLE' },
+      { code: 'OPTIONAL_ENRICHMENT_UNAVAILABLE' }] } },
     { device: { name: 'Lorex Home Center' }, collection: { state: 'PARTIAL', issues: [{ code: 'COLLECTION_SOURCE_FAILED' }] } },
     { device: { name: 'PSOP Mock DVR (synthetic)' }, collection: { state: 'COMPLETE', issues: [] } },
   ];
@@ -57,10 +61,12 @@ test('seal reasons name the device behind collection gaps', () => {
     'NVR Speco: optional enrichment unavailable',
     'Lorex Home Center: a collection source failed',
   ]);
-  assert.deepEqual(fleetSealReasons(summary({ collectionIssues: 2 }), fleet), [
-    'collection incomplete (NVR Speco: optional enrichment unavailable; Lorex Home Center: a collection source failed)',
-  ]);
-  assert.deepEqual(fleetSealReasons(summary({ collectionIssues: 2 })), ['2 collection issues']);
+  assert.equal(collectionIssueDeviceCount(fleet), 2);
+  assert.deepEqual(
+    fleetSealReasons(summary({ warningAlerts: 1, unknown: 1, collectionIssues: 2 }), fleet),
+    ['1 warning alert', '1 unknown', 'collection incomplete on 2 devices']);
+  assert.deepEqual(fleetSealReasons(summary({ collectionIssues: 1 })),
+    ['collection incomplete on 1 device']);
 });
 
 test('unique device count deduplicates monitored and managed overlap', () => {
