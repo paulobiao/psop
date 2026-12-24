@@ -14,7 +14,7 @@ import UserManagementPanel from './UserManagementPanel';
 import { useAuthUser } from './AuthGate';
 import { Fleet, Incidents, Priorities, Rail, Sidebar, Topbar, Topology, type FleetSort, type FleetStateFilter, type NavActions } from './components/lovable/LovableShell';
 import type { ConnectivityState, OperationsOverview } from './types';
-import { fleetCondition } from './fleetCondition';
+import { collectionIssueDetails, fleetCondition, fleetSealReasons, uniqueDeviceCount } from './fleetCondition';
 
 const REFRESH_INTERVAL_MS = 15_000;
 const connectivityOrder: Record<ConnectivityState, number> = { OFFLINE: 0, DEGRADED: 1, NEVER_SEEN: 2, UNKNOWN: 3, ONLINE: 4 };
@@ -115,13 +115,13 @@ export default function App() {
     <main className="min-w-0 flex-1">
       {error && <div className="m-5 flex items-center gap-2 rounded-xl border border-critical/40 bg-critical/10 p-3 text-sm text-critical"><AlertTriangle size={18} /><span>{error}</span></div>}
       {overview && <>
-        <Topbar summary={overview.summary} siteName={overview.fleet[0]?.device.siteName ?? 'All monitored sites'} siteCode={overview.fleet[0]?.device.siteCode ?? 'FLEET'} generatedAt={overview.generatedAt} healthLabel={healthLabel} healthTone={healthTone} refreshing={refreshing} evaluating={evaluating} canEvaluate={authUser.role !== 'VIEWER'} onRefresh={() => void loadOverview(true)} onEvaluate={evaluate} />
+        <Topbar summary={overview.summary} siteName={overview.fleet[0]?.device.siteName ?? 'All monitored sites'} siteCode={overview.fleet[0]?.device.siteCode ?? 'FLEET'} generatedAt={overview.generatedAt} healthLabel={healthLabel} healthTone={healthTone} sealReasons={fleetSealReasons(overview.summary, overview.fleet)} uniqueDevices={uniqueDeviceCount(overview.fleet.map(x=>x.device.id), overview.gatewayManaged.map(x=>x.device.id))} refreshing={refreshing} evaluating={evaluating} canEvaluate={authUser.role !== 'VIEWER'} onRefresh={() => void loadOverview(true)} onEvaluate={evaluate} />
         <div className="space-y-5 p-5">
-          <Priorities summary={overview.summary} selected={fleetState} onSelect={setFleetState} onAlerts={() => setAlertManagementOpen(true)} />
+          <Priorities summary={overview.summary} collectionDetails={collectionIssueDetails(overview.fleet)} selected={fleetState} onSelect={setFleetState} onAlerts={() => setAlertManagementOpen(true)} />
           <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
             <div className="space-y-5">
               <Topology fleet={overview.fleet} managed={overview.gatewayManaged} summary={overview.summary} onSelect={setSelectedDeviceId} />
-              <Fleet items={filteredFleet} total={overview.fleet.length} managed={overview.gatewayManaged} search={fleetSearch} site={fleetSite} state={fleetState} sort={fleetSort} sites={fleetSites} hasFilters={hasFleetFilters} onSearch={setFleetSearch} onSite={setFleetSite} onState={setFleetState} onSort={setFleetSort} onClear={clearFilters} onSelect={setSelectedDeviceId} />
+              <Fleet items={filteredFleet} total={overview.fleet.length} managed={overview.gatewayManaged} uniqueDevices={uniqueDeviceCount(overview.fleet.map(x=>x.device.id), overview.gatewayManaged.map(x=>x.device.id))} search={fleetSearch} site={fleetSite} state={fleetState} sort={fleetSort} sites={fleetSites} hasFilters={hasFleetFilters} onSearch={setFleetSearch} onSite={setFleetSite} onState={setFleetState} onSort={setFleetSort} onClear={clearFilters} onSelect={setSelectedDeviceId} />
               <Incidents items={overview.recentIncidents ?? []} onOpen={() => setIncidentHistoryOpen(true)} />
             </div>
             <Rail alerts={overview.activeAlerts} events={overview.recentEvents} onOpenAlerts={() => setAlertManagementOpen(true)} />

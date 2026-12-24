@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fleetCondition, fleetConditionReasons, managedDeviceState, needsVerificationCount, standaloneFleetIds } from '../src/fleetCondition.ts';
+import { collectionIssueDetails, fleetCondition, fleetConditionReasons, fleetSealReasons, managedDeviceState, needsVerificationCount, standaloneFleetIds, uniqueDeviceCount } from '../src/fleetCondition.ts';
 
 const summary = (overrides = {}) => ({
   sites: 1, cameras: 5, gatewayManaged: 4, unverifiedManaged: 0, ceilingManaged: 0,
@@ -45,4 +45,28 @@ test('ceiling devices do not block; collection issues are a visible reason', () 
   assert.deepEqual(fleetCondition(summary({ ceilingManaged: 1 })), { label: 'All systems operational', tone: 'healthy' });
   assert.deepEqual(fleetConditionReasons(summary({ collectionIssues: 2 })), ['2 collection issues']);
   assert.deepEqual(fleetConditionReasons(summary()), []);
+});
+
+test('seal reasons name the device behind collection gaps', () => {
+  const fleet = [
+    { device: { name: 'NVR Speco' }, collection: { state: 'PARTIAL', issues: [{ code: 'OPTIONAL_ENRICHMENT_UNAVAILABLE' }] } },
+    { device: { name: 'Lorex Home Center' }, collection: { state: 'PARTIAL', issues: [{ code: 'COLLECTION_SOURCE_FAILED' }] } },
+    { device: { name: 'PSOP Mock DVR (synthetic)' }, collection: { state: 'COMPLETE', issues: [] } },
+  ];
+  assert.deepEqual(collectionIssueDetails(fleet), [
+    'NVR Speco: optional enrichment unavailable',
+    'Lorex Home Center: a collection source failed',
+  ]);
+  assert.deepEqual(fleetSealReasons(summary({ collectionIssues: 2 }), fleet), [
+    'collection incomplete (NVR Speco: optional enrichment unavailable; Lorex Home Center: a collection source failed)',
+  ]);
+  assert.deepEqual(fleetSealReasons(summary({ collectionIssues: 2 })), ['2 collection issues']);
+});
+
+test('unique device count deduplicates monitored and managed overlap', () => {
+  // Print case: 6 monitored rows + 4 managed, 3 cameras in both = 7 unique.
+  assert.equal(uniqueDeviceCount(
+    ['speco', 'lorex', 'cam1', 'cam2', 'cam3', 'mock'],
+    ['cam1', 'cam2', 'cam3', 'porta'],
+  ), 7);
 });

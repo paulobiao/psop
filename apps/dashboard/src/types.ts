@@ -68,6 +68,10 @@ export interface FleetDevice {
     expectedHeartbeatIntervalSeconds: number;
     offlineAfterSeconds: number;
   };
+  collection?: {
+    state: string;
+    issues: Array<{ code: string; source?: string; detail?: string | null; channelNumber?: number | null }>;
+  };
   telemetry: {
     reportedStatus: string | null;
     temperatureC: number | null;

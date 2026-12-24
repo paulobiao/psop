@@ -1,4 +1,4 @@
-import type { ConnectivityState, GatewayManagedDevice, OperationsSummary } from './types';
+import type { ConnectivityState, FleetDevice, GatewayManagedDevice, OperationsSummary } from './types';
 
 /**
  * A managed device without individual evidence has no connectivity state of
@@ -55,4 +55,29 @@ export function fleetConditionReasons(summary: OperationsSummary): string[] {
   if (summary.unverifiedManaged > 0) reasons.push(`${summary.unverifiedManaged} unverified`);
   if (summary.collectionIssues > 0) reasons.push(`${summary.collectionIssues} collection issues`);
   return reasons;
+}
+
+const collectionIssueLabel = (code: string): string =>
+  code === 'OPTIONAL_ENRICHMENT_UNAVAILABLE' ? 'optional enrichment unavailable'
+  : code === 'COLLECTION_SOURCE_FAILED' ? 'a collection source failed'
+  : code.toLowerCase().replaceAll('_', ' ');
+
+/** Per-device collection gaps, named, so the seal never hides behind a count. */
+export function collectionIssueDetails(fleet: Pick<FleetDevice, 'device' | 'collection'>[]): string[] {
+  return fleet.flatMap(item => (item.collection?.issues ?? []).map(issue =>
+    `${item.device.name}: ${collectionIssueLabel(issue.code)}`));
+}
+
+/** Seal reasons with collection gaps expanded per device when known. */
+export function fleetSealReasons(summary: OperationsSummary, fleet: Pick<FleetDevice, 'device' | 'collection'>[] = []): string[] {
+  const details = collectionIssueDetails(fleet);
+  return fleetConditionReasons(summary).flatMap(reason =>
+    reason.endsWith('collection issues') && details.length > 0
+      ? [`collection incomplete (${details.join('; ')})`]
+      : [reason]);
+}
+
+/** Monitored rows and gateway-managed overlap; topology shows unique devices. */
+export function uniqueDeviceCount(fleetIds: string[], managedIds: string[]): number {
+  return new Set([...fleetIds, ...managedIds]).size;
 }
