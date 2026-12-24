@@ -61,6 +61,12 @@ variable "create_api_service" {
   default     = false
 }
 
+variable "local_telemetry_ingestion_enabled" {
+  type        = bool
+  description = "Authenticated device-key telemetry ingestion (remote agent path). Without it every agent cycle gets 503. Demo mode stays off in production."
+  default     = true
+}
+
 variable "db_instance_class" {
   type    = string
   default = "db.t4g.micro"

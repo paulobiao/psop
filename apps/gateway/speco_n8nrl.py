@@ -926,7 +926,16 @@ def validate_api_url(api_url: str) -> str:
         raise SpecoError(
             f"apiUrl must be an http(s) URL with a host: {api_url!r}"
         )
-    if parsed.scheme == "http" and not _is_loopback_host(host):
+    # Simulated remote client only: the agent container reaches the lab
+    # API on the same physical machine via host.docker.internal. This
+    # narrow opt-in (explicit flag + that exact host) never applies to
+    # a real client network, where HTTPS stays mandatory.
+    simulated_lab = (
+        os.environ.get("PSOP_SIMULATED_CLIENT") == "1"
+        and host == "host.docker.internal"
+    )
+    if parsed.scheme == "http" and not _is_loopback_host(host) \
+            and not simulated_lab:
         raise SpecoError(
             "Refusing plain HTTP apiUrl for non-loopback host "
             f"{host!r}: the ingestion key would travel in clear text. "

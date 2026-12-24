@@ -1,0 +1,18 @@
+# Simulated remote client (synthetic). See docs/simulated-remote-client.md.
+# No ports are published: the DVR is unreachable from the host, only the
+# agent inside calls out to the lab API, like a real client site.
+services:
+  simulated-client:
+    build:
+      context: ..
+      dockerfile: simulated-client/Dockerfile
+    env_file:
+      - .env.simulated-client.local
+    environment:
+      PSOP_SIMULATED_CLIENT: "1"
+      PSOP_INTELBRAS_HOST: 127.0.0.1
+      PSOP_INTELBRAS_PORT: "18080"
+      PSOP_API_URL: http://host.docker.internal:3100/api/v1
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: "no"

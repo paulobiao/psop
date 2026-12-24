@@ -69,6 +69,18 @@ resource "aws_ecs_express_gateway_service" "api" {
       value = "true"
     }
 
+    # A4 (security audit 2026-12-22): the remote-agent ingestion path
+    # must be on in production or every collector cycle gets 503.
+    environment {
+      name  = "LOCAL_TELEMETRY_INGESTION_ENABLED"
+      value = tostring(var.local_telemetry_ingestion_enabled)
+    }
+
+    environment {
+      name  = "TELEMETRY_DEMO_MODE"
+      value = "false"
+    }
+
     secret {
       name       = "DB_PASSWORD"
       value_from = "${aws_db_instance.psop.master_user_secret[0].secret_arn}:password::"
