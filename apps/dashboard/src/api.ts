@@ -2,6 +2,7 @@ import type {
   CreateDeviceInput,
   CreateSiteInput,
   DeviceAlert,
+  DeviceIntelligence,
   DeviceConnectivityEventsResponse,
   DeviceStreamMeasurement,
   FleetDevice,
@@ -301,6 +302,17 @@ export function setDeviceDemoState(
       state,
     }),
   });
+}
+
+export function getDeviceIntelligence(
+  deviceId: string,
+  signal?: AbortSignal,
+): Promise<DeviceIntelligence> {
+  return requestJson<DeviceIntelligence>(
+    `/devices/${deviceId}/intelligence`,
+    {},
+    signal,
+  );
 }
 
 export function getDeviceTelemetry(

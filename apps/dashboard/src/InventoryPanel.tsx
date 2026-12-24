@@ -26,16 +26,20 @@ import {
   createDevice,
   createSite,
   deleteDevice,
+  getDeviceIntelligence,
   getDevices,
   getSites,
 } from './api';
 import InventoryEditPanel from './InventoryEditPanel';
 import type {
   CreateDeviceInput,
+  DeviceIntelligence,
   DeviceType,
   InventoryDevice,
   Site,
+  VerificationCeiling,
 } from './types';
+import { ceilingLabel, identityFieldText, maskIdentifier } from './identity';
 
 interface InventoryPanelProps {
   onClose: () => void;
@@ -108,6 +112,12 @@ export default function InventoryPanel({
     useState<Site | null>(null);
   const [editingDevice, setEditingDevice] =
     useState<InventoryDevice | null>(null);
+  const [intelligenceById, setIntelligenceById] = useState<
+    Record<string, DeviceIntelligence | null>
+  >({});
+  // True after discovery/review filled the form: identity fields are
+  // collected facts, shown read-only. Name and site stay editable.
+  const [collectedIdentity, setCollectedIdentity] = useState(false);
 
   const [siteForm, setSiteForm] = useState({
     name: '',
@@ -129,6 +139,8 @@ export default function InventoryPanel({
       firmwareVersion: '',
       ipAddress: '',
       serialNumber: '',
+      verificationCeiling: 'NONE',
+      ceilingReason: '',
       expectedHeartbeatInterval: 60,
       status: 'ACTIVE',
     });
@@ -142,6 +154,14 @@ export default function InventoryPanel({
 
       setSites(siteResult);
       setDevices(deviceResult);
+      // Collected identity per device (additive; failures keep declared data).
+      const entries = await Promise.all(
+        deviceResult.map(async (device) => [
+          device.id,
+          await getDeviceIntelligence(device.id).catch(() => null),
+        ] as const),
+      );
+      setIntelligenceById(Object.fromEntries(entries));
 
       setDeviceForm((current) => ({
         ...current,
@@ -289,6 +309,12 @@ export default function InventoryPanel({
           'VIA_GATEWAY'
             ? deviceForm.gatewayDeviceId || null
             : null,
+        verificationCeiling:
+          deviceForm.verificationCeiling ?? 'NONE',
+        ceilingReason:
+          deviceForm.verificationCeiling === 'CLOSED_ECOSYSTEM'
+            ? deviceForm.ceilingReason?.trim() || null
+            : null,
       });
 
       setDeviceForm((current) => ({
@@ -302,7 +328,10 @@ export default function InventoryPanel({
         serialNumber: '',
         monitoringMode: 'DIRECT',
         gatewayDeviceId: null,
+        verificationCeiling: 'NONE',
+        ceilingReason: '',
       }));
+      setCollectedIdentity(false);
 
       setSuccess(`Device ${device.name} created.`);
       await loadInventory();
@@ -497,6 +526,34 @@ export default function InventoryPanel({
                             device.deviceType,
                           )}
                         </small>
+                        <small>
+                          {(() => {
+                            const intel = intelligenceById[device.id];
+                            if (!intel) {
+                              return [device.manufacturer, device.model]
+                                .filter(Boolean)
+                                .join(' ') || 'Identity declared by operator';
+                            }
+                            return [
+                              identityFieldText(intel.identity.manufacturer, intel.identity.manufacturerSource),
+                              identityFieldText(intel.identity.model),
+                              intel.identity.serialNumber.value
+                                ? `SN ${maskIdentifier(intel.identity.serialNumber.value)}`
+                                : null,
+                              intel.network.macAddress.value
+                                ? `MAC ${maskIdentifier(intel.network.macAddress.value)}`
+                                : null,
+                            ].filter(Boolean).join(' · ');
+                          })()}
+                        </small>
+                        {intelligenceById[device.id]?.identity.serialDivergence && (
+                          <small role="alert">
+                            Serial divergence: collected serial differs from declared — review.
+                          </small>
+                        )}
+                        {ceilingLabel(device.verificationCeiling, device.ceilingReason) && (
+                          <small>{ceilingLabel(device.verificationCeiling, device.ceilingReason)}</small>
+                        )}
                       </div>
 
                       <div className="inventory-device__site">
@@ -663,7 +720,8 @@ export default function InventoryPanel({
                 disabled={loading || submitting !== null}
                 initialSite={deviceForm.siteId}
                 onFill={draft => {
-                  setDeviceForm(draft);
+                  setDeviceForm({ ...draft, verificationCeiling: 'NONE', ceilingReason: '' });
+                  setCollectedIdentity(true);
                   setError(null);
                   setSuccess('Review the recorder details below and select Register device.');
                 }}
@@ -678,7 +736,9 @@ export default function InventoryPanel({
                   <div>
                     <strong>Add device</strong>
                     <small>
-                      Manually register a device. Identity is operator-declared.
+                      {collectedIdentity
+                        ? 'Identity collected from equipment (read-only below). Name and site stay editable.'
+                        : 'Manually register a device. Identity is operator-declared.'}
                     </small>
                   </div>
                 </div>
@@ -716,7 +776,8 @@ export default function InventoryPanel({
                     devices={devices}
                     disabled={loading || submitting !== null}
                     onFill={(draft) => {
-                      setDeviceForm({ ...draft, siteId: deviceForm.siteId });
+                      setDeviceForm({ ...draft, siteId: deviceForm.siteId, verificationCeiling: 'NONE', ceilingReason: '' });
+                      setCollectedIdentity(true);
                       setSuccess(null);
                       setError(null);
                     }}
@@ -740,9 +801,10 @@ export default function InventoryPanel({
                   </label>
 
                   <label>
-                    External ID
+                    External ID{collectedIdentity ? ' · collected from equipment' : ' · declared by operator'}
                     <input
                       required
+                      readOnly={collectedIdentity}
                       value={deviceForm.externalId}
                       onChange={(event) =>
                         setDeviceForm((current) => ({
@@ -851,8 +913,9 @@ export default function InventoryPanel({
 
                 <div className="inventory-form__row">
                   <label>
-                    Manufacturer
+                    Manufacturer{collectedIdentity ? ' · collected from equipment' : ' · declared by operator'}
                     <input
+                      readOnly={collectedIdentity}
                       value={
                         deviceForm.manufacturer ?? ''
                       }
@@ -868,8 +931,9 @@ export default function InventoryPanel({
                   </label>
 
                   <label>
-                    Model
+                    Model{collectedIdentity ? ' · collected from equipment' : ' · declared by operator'}
                     <input
+                      readOnly={collectedIdentity}
                       value={deviceForm.model ?? ''}
                       onChange={(event) =>
                         setDeviceForm((current) => ({
@@ -884,8 +948,9 @@ export default function InventoryPanel({
 
                 <div className="inventory-form__row">
                   <label>
-                    IP address
+                    IP address{collectedIdentity ? ' · collected from equipment' : ' · declared by operator'}
                     <input
+                      readOnly={collectedIdentity}
                       value={deviceForm.ipAddress ?? ''}
                       onChange={(event) =>
                         setDeviceForm((current) => ({
@@ -899,8 +964,9 @@ export default function InventoryPanel({
                   </label>
 
                   <label>
-                    Serial number
+                    Serial number{collectedIdentity ? ' · collected from equipment' : ' · declared by operator'}
                     <input
+                      readOnly={collectedIdentity}
                       value={
                         deviceForm.serialNumber ?? ''
                       }
@@ -915,6 +981,74 @@ export default function InventoryPanel({
                     />
                   </label>
                 </div>
+
+                <label>
+                  Firmware{collectedIdentity ? ' · collected from equipment' : ' · declared by operator'}
+                  <input
+                    readOnly={collectedIdentity}
+                    value={deviceForm.firmwareVersion ?? ''}
+                    onChange={(event) =>
+                      setDeviceForm((current) => ({
+                        ...current,
+                        firmwareVersion: event.target.value,
+                      }))
+                    }
+                    placeholder="Optional"
+                  />
+                </label>
+
+                <label>
+                  Verification ceiling
+                  <select
+                    value={deviceForm.verificationCeiling ?? 'NONE'}
+                    onChange={(event) =>
+                      setDeviceForm((current) => ({
+                        ...current,
+                        verificationCeiling: event.target.value as VerificationCeiling,
+                      }))
+                    }
+                  >
+                    <option value="NONE">None — device can be verified</option>
+                    <option value="CLOSED_ECOSYSTEM">Closed ecosystem — cannot be individually verified</option>
+                  </select>
+                </label>
+
+                {deviceForm.verificationCeiling === 'CLOSED_ECOSYSTEM' && (
+                  <label>
+                    Ceiling reason
+                    <input
+                      maxLength={240}
+                      value={deviceForm.ceilingReason ?? ''}
+                      onChange={(event) =>
+                        setDeviceForm((current) => ({
+                          ...current,
+                          ceilingReason: event.target.value,
+                        }))
+                      }
+                      placeholder="Closed station, no open protocol (RTSP/ONVIF/web)"
+                    />
+                  </label>
+                )}
+
+                {collectedIdentity && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCollectedIdentity(false);
+                      setDeviceForm((current) => ({
+                        ...current,
+                        externalId: '',
+                        manufacturer: '',
+                        model: '',
+                        firmwareVersion: '',
+                        ipAddress: '',
+                        serialNumber: '',
+                      }));
+                    }}
+                  >
+                    Clear collected values and type manually
+                  </button>
+                )}
 
                 <label>
                   Heartbeat interval in seconds

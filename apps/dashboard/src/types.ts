@@ -498,3 +498,39 @@ export interface DeviceStreamMeasurement {
     decodedFrames: "MEASURED" | "NOT_MEASURED";
   } | null;
 }
+
+export type VerificationCeiling = "NONE" | "CLOSED_ECOSYSTEM";
+
+export type EvidenceConfidence =
+  | "DECLARED"
+  | "OBSERVED"
+  | "VERIFIED"
+  | "INFERRED";
+
+export interface IntelligenceField {
+  value: string | null;
+  source: string | null;
+  confidence: EvidenceConfidence | null;
+  observerDeviceId: string | null;
+  observedAt: string | null;
+}
+
+/** Subset of GET /devices/:id/intelligence used by the dashboard. */
+export interface DeviceIntelligence {
+  generatedAt: string;
+  identity: {
+    manufacturer: IntelligenceField;
+    model: IntelligenceField;
+    firmware: IntelligenceField;
+    serialNumber: IntelligenceField;
+    hardwareVersion: IntelligenceField;
+    manufacturerSource: string | null;
+    serialDivergence: boolean;
+  };
+  network: {
+    ipAddress: IntelligenceField;
+    macAddress: IntelligenceField;
+    protocols: string[];
+  };
+  limitations: string[];
+}

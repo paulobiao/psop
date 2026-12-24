@@ -20,6 +20,7 @@ import {
   getOperationsOverview,
   evaluateFleetConnectivity,
   getDeviceConnectivityEvents,
+  getDeviceIntelligence,
   getDeviceStreamMeasurement,
   getDeviceTelemetry,
   getTelemetryDemoStatus,
@@ -35,7 +36,9 @@ import type {
   GatewayManagedDevice,
   InventoryDevice,
   TelemetryDemoState,
+  DeviceIntelligence,
 } from "./types";
+import { ceilingLabel, identityFieldText, maskIdentifier } from "./identity";
 
 interface DeviceDetailsPanelProps {
   deviceId: string;
@@ -382,6 +385,8 @@ export default function DeviceDetailsPanel({
   ] = useState<GatewayManagedDevice | null>(
     null,
   );
+  const [intelligence, setIntelligence] =
+    useState<DeviceIntelligence | null>(null);
   const [streamMeasurement, setStreamMeasurement] =
     useState<DeviceStreamMeasurement | null>(null);
   const [events, setEvents] = useState<ConnectivityEvent[]>([]);
@@ -416,6 +421,12 @@ export default function DeviceDetailsPanel({
         setEvents([]);
         setAlerts([]);
         setStreamMeasurement(null);
+        // Identity provenance is additive: its failure must not hide the panel.
+        setIntelligence(
+          await getDeviceIntelligence(deviceId, controller.signal).catch(
+            () => null,
+          ),
+        );
         setDemoEnabled(false);
 
         const supportsTelemetry =
@@ -706,6 +717,49 @@ export default function DeviceDetailsPanel({
                   not currently send telemetry.
                 </span>
               </section>
+            )}
+
+            {intelligence && (
+            <section className="details-section">
+              <div className="details-section__heading">
+                <div>
+                  <span className="eyebrow">Identity · with provenance</span>
+                  <h3>Equipment identity</h3>
+                </div>
+                <Database size={19} />
+              </div>
+              {intelligence.identity.serialDivergence && (
+                <p className="details-section__note" role="alert">
+                  Serial divergence: the collected serial (
+                  {maskIdentifier(intelligence.identity.serialNumber.value)})
+                  differs from the operator-declared serial (
+                  {maskIdentifier(inventoryDevice.serialNumber)}). The
+                  declared record was not overwritten; review which device
+                  is actually installed.
+                </p>
+              )}
+              {ceilingLabel(
+                inventoryDevice.verificationCeiling,
+                inventoryDevice.ceilingReason,
+              ) && (
+                <p className="details-section__note">
+                  {ceilingLabel(
+                    inventoryDevice.verificationCeiling,
+                    inventoryDevice.ceilingReason,
+                  )}
+                  . This device stays Unknown; it is not counted as a
+                  pending verification.
+                </p>
+              )}
+              <div className="detail-metrics">
+                <DetailMetric label="Manufacturer" value={identityFieldText(intelligence.identity.manufacturer, intelligence.identity.manufacturerSource)} icon={<Cpu size={19} />} />
+                <DetailMetric label="Model" value={identityFieldText(intelligence.identity.model)} icon={<Camera size={19} />} />
+                <DetailMetric label="Serial number" value={identityFieldText(intelligence.identity.serialNumber)} icon={<Database size={19} />} />
+                <DetailMetric label="MAC address" value={identityFieldText(intelligence.network.macAddress)} icon={<Network size={19} />} />
+                <DetailMetric label="Firmware" value={identityFieldText(intelligence.identity.firmware)} icon={<Cpu size={19} />} />
+                <DetailMetric label="IP address" value={identityFieldText(intelligence.network.ipAddress)} icon={<Network size={19} />} />
+              </div>
+            </section>
             )}
 
             {demoEnabled &&

@@ -18,6 +18,7 @@ import type {
   DeviceType,
   InventoryDevice,
   Site,
+  VerificationCeiling,
 } from './types';
 
 interface InventoryEditPanelProps {
@@ -84,6 +85,9 @@ export default function InventoryEditPanel({
     firmwareVersion: device?.firmwareVersion ?? '',
     ipAddress: device?.ipAddress ?? '',
     serialNumber: device?.serialNumber ?? '',
+    verificationCeiling:
+      device?.verificationCeiling ?? ('NONE' as VerificationCeiling),
+    ceilingReason: device?.ceilingReason ?? '',
     status:
       (device?.status as
         | 'ACTIVE'
@@ -152,6 +156,11 @@ export default function InventoryEditPanel({
             deviceForm.ipAddress.trim() || undefined,
           serialNumber:
             deviceForm.serialNumber.trim() || undefined,
+          verificationCeiling: deviceForm.verificationCeiling,
+          ceilingReason:
+            deviceForm.verificationCeiling === 'CLOSED_ECOSYSTEM'
+              ? deviceForm.ceilingReason.trim() || null
+              : null,
           status: deviceForm.status,
           expectedHeartbeatInterval:
             deviceForm.expectedHeartbeatInterval,
@@ -539,6 +548,12 @@ export default function InventoryEditPanel({
                 </label>
               </div>
 
+              <p>
+                Identity fields below are operator-declared. Collected
+                identity from the equipment is shown in device details and
+                is never overwritten here.
+              </p>
+
               <label>
                 Serial number
                 <input
@@ -552,6 +567,42 @@ export default function InventoryEditPanel({
                   }
                 />
               </label>
+
+              <label>
+                Verification ceiling
+                <select
+                  value={deviceForm.verificationCeiling}
+                  onChange={(event) =>
+                    setDeviceForm((current) => ({
+                      ...current,
+                      verificationCeiling:
+                        event.target.value as VerificationCeiling,
+                    }))
+                  }
+                >
+                  <option value="NONE">None — device can be verified</option>
+                  <option value="CLOSED_ECOSYSTEM">
+                    Closed ecosystem — cannot be individually verified
+                  </option>
+                </select>
+              </label>
+
+              {deviceForm.verificationCeiling === 'CLOSED_ECOSYSTEM' && (
+                <label>
+                  Ceiling reason
+                  <input
+                    maxLength={240}
+                    value={deviceForm.ceilingReason}
+                    onChange={(event) =>
+                      setDeviceForm((current) => ({
+                        ...current,
+                        ceilingReason: event.target.value,
+                      }))
+                    }
+                    placeholder="Closed station, no open protocol (RTSP/ONVIF/web)"
+                  />
+                </label>
+              )}
 
               <div className="inventory-edit-row">
                 <label>

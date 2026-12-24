@@ -47,7 +47,7 @@ export default function FleetTopology({fleet,managed,onSelect}:Props){
     <div className="lovable-topology__legend">{(['ONLINE','DEGRADED','OFFLINE','UNKNOWN'] as ConnectivityState[]).map(s=><span key={s}><Dot state={s}/>{labels[s]}</span>)}</div>
     <div className="lovable-topology__tools">{[Crosshair,Layers,Maximize2].map((Icon,i)=><button type="button" key={i} aria-label={['Center view','Layers','Fullscreen'][i]}><Icon size={17}/></button>)}</div>
     <div className="lovable-topology__scene">
-      <div className="lovable-topology__brand"><strong>PSOP Observability</strong><small>Secure &amp; Encrypted</small></div>
+      <div className="lovable-topology__brand"><strong>PSOP Observability</strong>{typeof window!=='undefined'&&window.location.protocol==='https:'&&<small>Secure &amp; Encrypted</small>}</div>
       <div className="lovable-site"><Building2 size={21}/><span><small>Site</small><strong>{site.name}</strong><em>{site.code}</em></span></div>
       <span className="lovable-link lovable-link--one" />
       {parent&&<button className="lovable-nvr" type="button" onClick={()=>onSelect(parent.id)}><img src={nvrImg} alt=""/><span><strong>{parent.name}</strong><em><Dot state={parent.state} pulse/>{labels[parent.state]}</em><small>{parent.facts.join(' · ')||parent.externalId}</small></span></button>}

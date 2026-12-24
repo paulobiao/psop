@@ -75,7 +75,7 @@ export default function SpecoDiscovery({ sites, devices, disabled, initialSite, 
               setOpen(false);
               setResult(null);
             }}>Fill recorder form</button>
-          </> : <p role="status">Already mapped or registered. No duplicate will be created.</p>}
+          </> : <p role="status">Already mapped or registered — no duplicate will be created. Its collected identity keeps updating through continuous collection; check the existing device in Assets for manufacturer, model and serial with provenance.</p>}
         </div>}
       </form>}
     </section>

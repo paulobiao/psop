@@ -54,7 +54,7 @@ export default function RecorderReview({ devices, disabled, onFill }: Props) {
                 Fill recorder form
               </button>
             </>
-          ) : <p role="status">Serial or external ID already in inventory. Check the existing device.</p>}
+          ) : <p role="status">Serial or external ID already in inventory — no duplicate will be created. Collected identity updates through continuous collection; check the existing device in Assets.</p>}
         </div>
       )}
     </details>
